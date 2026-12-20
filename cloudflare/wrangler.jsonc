@@ -4,6 +4,7 @@
   "main": "src/index.ts",
   "compatibility_date": "2026-11-01",
   "workers_dev": true,
+  "preview_urls": false,
   "vars": {
     // The private repo whose releases the app updates from (see README)
     "GITHUB_REPO": "TechnoX0/OmniReader"
