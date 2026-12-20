@@ -1,0 +1,46 @@
+{
+    "$schema": "https://schema.tauri.app/config/2",
+    "productName": "OmniReader",
+    "version": "0.1.0",
+    "identifier": "com.meroy.omnireader",
+    "build": {
+        "beforeDevCommand": "npm run dev",
+        "devUrl": "http://localhost:1430",
+        "beforeBuildCommand": "npm run build",
+        "frontendDist": "../dist"
+    },
+    "app": {
+        "windows": [
+            {
+                "label": "main",
+                "title": "OmniReader",
+                "width": 1080,
+                "height": 720,
+                "minWidth": 380,
+                "minHeight": 480
+            }
+        ],
+        "security": {
+            "csp": null
+        }
+    },
+    "plugins": {
+        "updater": {
+            "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDRFQUY5NjQzNDIxQkRCQTkKUldTcDJ4dENRNWF2VG1aWW5Jcm1pNFZrNW5CYkE3REZqc0dsWk9zeHdFZ2JVeHJGdmZuTXJxa0wK",
+            "endpoints": ["https://omnireader-updates.meroypaul.workers.dev/v1/app/latest.json"],
+            "windows": { "installMode": "passive" }
+        }
+    },
+    "bundle": {
+        "active": true,
+        "createUpdaterArtifacts": true,
+        "targets": "all",
+        "icon": [
+            "icons/32x32.png",
+            "icons/128x128.png",
+            "icons/128x128@2x.png",
+            "icons/icon.png",
+            "icons/icon.ico"
+        ]
+    }
+}

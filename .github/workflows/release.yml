@@ -1,0 +1,76 @@
+# Builds OmniReader and publishes a release when you push a version tag:
+#
+#   npm run release -- patch           (or minor, major, or a number like 0.2.0)
+#
+# That sets the version, commits it, tags it and pushes, which starts this workflow.
+#
+# release: creates the GitHub Release (with notes), so the builds can add to it.
+# windows: a signed installer plus the update file the app reads.
+# The update Worker (cloudflare/) serves them to the app, since this repo is private. Setup: cloudflare/README.md.
+#
+# The Rust caches are filled by cache.yml (on main), not here: a tag can only read caches made on the
+# default branch, so saving one from a release run would never be used.
+# Android builds are not here yet: they come with the Android release flow.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # What changed since the last release, shown in the "Update available" prompt
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # A re-run finds the release already there
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then exit 0; fi
+          previous=$(git describe --tags --abbrev=0 "$GITHUB_REF_NAME^" 2>/dev/null || true)
+          range=${previous:+$previous..}$GITHUB_REF_NAME
+          git log "$range" --no-merges --max-count=30 --pretty=format:"- %s" > notes.md
+          gh release create "$GITHUB_REF_NAME" --title "OmniReader $GITHUB_REF_NAME" --notes-file notes.md
+
+  windows:
+    needs: release
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          shared-key: windows
+          save-if: false
+
+      - run: npm ci
+
+      # The number inside the build must be the release's number, or the updater would offer it forever
+      - run: node scripts/set-version.mjs "${{ github.ref_name }}"
+
+      # Only the .exe installer: it is the one the updater uses, and skipping the .msi saves a few minutes
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          tagName: ${{ github.ref_name }}
+          args: --bundles nsis
+          includeUpdaterJson: true

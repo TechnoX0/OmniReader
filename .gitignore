@@ -1,0 +1,12 @@
+node_modules
+dist
+*.local
+.DS_Store
+src-tauri/target
+src-tauri/gen/android/.gradle
+src-tauri/gen/android/app/build
+src-tauri/gen/android/buildSrc/.gradle
+.claude
+src-tauri/gen/android/key.properties
+*.jks
+*.keystore

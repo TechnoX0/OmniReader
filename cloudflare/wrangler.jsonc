@@ -1,0 +1,11 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "omnireader-updates",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-01",
+  "workers_dev": true,
+  "vars": {
+    // The private repo whose releases the app updates from (see README)
+    "GITHUB_REPO": "TechnoX0/OmniReader"
+  }
+}

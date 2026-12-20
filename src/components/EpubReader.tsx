@@ -1,0 +1,909 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ArrowLeft, Bookmark as BookmarkIcon, List, Minus, Plus, Type, X } from "lucide-react";
+import geistFont from "@fontsource-variable/geist/files/geist-latin-wght-normal.woff2?url";
+import newsreaderFont from "@fontsource-variable/newsreader/files/newsreader-latin-wght-normal.woff2?url";
+import {
+    api,
+    bookPathFromUrl,
+    bookUrl,
+    errorMessage,
+    type Book,
+    type Bookmark,
+    type EpubInfo,
+    type EpubPosition,
+} from "@/lib/api";
+import { READER_THEMES, resolveReaderTheme, updateSettings, useAppDark, useSettings, type ReaderTheme, type ReaderThemeChoice, type Settings } from "@/lib/settings";
+import { IconButton } from "./ui";
+
+interface Target {
+    frac?: number;
+    end?: boolean;
+    fragment?: string;
+}
+
+interface Pos {
+    spine: number;
+    frac: number;
+    page: number;
+    pages: number;
+    ready: boolean;
+}
+
+const absolute = (u: string) => new URL(u, window.location.href).href;
+
+// The chapter lives in its own frame, which can't see the page's fonts, so it gets its own copy
+const FONT_FACES = () => `
+@font-face{font-family:"Newsreader Variable";src:url("${absolute(newsreaderFont)}") format("woff2-variations");font-weight:200 800;font-display:swap}
+@font-face{font-family:"Geist Variable";src:url("${absolute(geistFont)}") format("woff2-variations");font-weight:100 900;font-display:swap}`;
+
+const PAD_Y = 20;
+
+function buildCss(r: Settings["reader"], themeId: ReaderTheme, w: number, h: number): string {
+    const t = READER_THEMES[themeId];
+    const paged = r.mode === "paged";
+    const family =
+        r.fontFamily === "serif"
+            ? `"Newsreader Variable", Georgia, "Times New Roman", serif`
+            : `"Geist Variable", system-ui, -apple-system, "Segoe UI", sans-serif`;
+    const pad = r.margin;
+    const layout = paged
+        ? `height:${h}px;padding:${PAD_Y}px ${pad}px;column-width:${Math.max(120, w - 2 * pad)}px;column-gap:${2 * pad}px;column-fill:auto;`
+        : `padding:${PAD_Y}px ${pad}px 28px;`;
+    return `${FONT_FACES()}
+html{background:${t.bg};font-size:${r.fontSize}px;-webkit-text-size-adjust:100%;${paged ? "overflow:hidden;" : ""}}
+body{margin:0;background:${t.bg};color:${t.fg};font-family:${family};line-height:${r.lineHeight};text-align:start;overflow-wrap:break-word;hyphens:auto;box-sizing:border-box;position:relative;${layout}}
+.omnireader-end{position:absolute;top:0;left:0;width:1px;height:1px;visibility:hidden;pointer-events:none}
+body *{color:inherit!important;font-family:inherit!important;background-color:transparent!important}
+p,li,dd,blockquote,td,th{font-size:1em!important;line-height:inherit!important}
+a,a *{color:${t.link}!important}
+img,svg,video{max-width:100%!important;height:auto!important;${paged ? `max-height:${h - 2 * PAD_Y}px!important;` : ""}object-fit:contain}
+img{break-inside:avoid}
+table{max-width:100%}
+pre{white-space:pre-wrap}
+h1,h2,h3,h4,h5,h6{line-height:1.25;break-after:avoid}
+::selection{background:${t.link}55}
+::-webkit-scrollbar{width:8px;height:8px}
+::-webkit-scrollbar-track,::-webkit-scrollbar-corner{background:transparent}
+::-webkit-scrollbar-thumb{background:${t.muted}55;border-radius:9999px;border:2px solid transparent;background-clip:content-box}
+::-webkit-scrollbar-thumb:hover{background:${t.muted}99;background-clip:content-box}
+::-webkit-scrollbar-button{display:none}
+.omnireader-nav{display:${paged ? "none" : "flex"};justify-content:space-between;gap:12px;margin:48px 0 8px}
+.omnireader-nav button{font:inherit;font-size:.8em;color:${t.link}!important;background:none!important;border:1px solid ${t.muted}66;border-radius:8px;padding:.5em 1em;cursor:pointer}
+`;
+}
+
+function parseChapter(text: string): Document {
+    const xml = new DOMParser().parseFromString(text, "application/xhtml+xml");
+    if (xml.getElementsByTagName("parsererror").length === 0) return xml;
+    // Books with HTML-only entities (like &nbsp;) aren't valid XML, so read them as HTML
+    return new DOMParser().parseFromString(text, "text/html");
+}
+
+const escapeAttr = (s: string) => s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
+
+function findFragment(doc: Document, id: string): Element | null {
+    let name = id;
+    try {
+        name = decodeURIComponent(id);
+    } catch {
+        // keep the raw id
+    }
+    return doc.getElementById(name) ?? doc.querySelector(`[name="${CSS.escape(name)}"]`);
+}
+
+/** Waits (briefly) for styles, fonts and images, since they change how long the chapter is */
+async function settle(doc: Document) {
+    const pending: Promise<unknown>[] = [];
+    doc.querySelectorAll<HTMLLinkElement>('link[rel~="stylesheet"]').forEach((l) => {
+        if (!l.sheet) pending.push(new Promise((res) => (l.addEventListener("load", res), l.addEventListener("error", res))));
+    });
+    Array.from(doc.images)
+        .filter((i) => !i.complete)
+        .forEach((i) => pending.push(new Promise((res) => (i.addEventListener("load", res), i.addEventListener("error", res)))));
+    if (doc.fonts?.ready) pending.push(doc.fonts.ready);
+    await Promise.race([Promise.all(pending), new Promise((res) => setTimeout(res, 2500))]);
+}
+
+export function EpubReader({ book, start, onClose }: { book: Book; start: unknown | null; onClose: () => void }) {
+    const settings = useSettings();
+    const r = settings.reader;
+    const appDark = useAppDark();
+    const themeId = resolveReaderTheme(r.theme, appDark);
+    const theme = READER_THEMES[themeId];
+    const paged = r.mode === "paged";
+
+    const initial = (start ?? book.position) as Partial<EpubPosition> | null;
+
+    const [info, setInfo] = useState<EpubInfo | null>(null);
+    const [error, setError] = useState<string | null>(null);
+    const [spine, setSpine] = useState(Math.max(0, initial?.spine ?? 0));
+    const [frame, setFrame] = useState<{ html: string; key: number } | null>(null);
+    const [frac, setFrac] = useState(initial?.frac ?? 0);
+    const [pages, setPages] = useState(1);
+    const [chrome, setChrome] = useState(true);
+    const [panel, setPanel] = useState<null | "toc" | "type">(null);
+    const [tab, setTab] = useState<"contents" | "bookmarks">("contents");
+    const [marks, setMarks] = useState<Bookmark[]>([]);
+    const [note, setNote] = useState<string | null>(null);
+
+    const frameRef = useRef<HTMLIFrameElement>(null);
+    const hostRef = useRef<HTMLDivElement>(null);
+    const xmlRef = useRef<Document | null>(null);
+    const chapterUrl = useRef("");
+    const loadToken = useRef(0);
+    const pending = useRef<Target>({ frac: initial?.frac ?? 0 });
+    const pos = useRef<Pos>({ spine, frac, page: 0, pages: 1, ready: false });
+    const settingsRef = useRef(r);
+    settingsRef.current = r;
+    const themeRef = useRef(themeId);
+    themeRef.current = themeId;
+    const infoRef = useRef<EpubInfo | null>(null);
+    infoRef.current = info;
+    const saveTimer = useRef<number | undefined>(undefined);
+    const dirty = useRef(false);
+    const layoutTimer = useRef<number | undefined>(undefined);
+
+    // ---- loading the book ----------------------------------------------------------
+    useEffect(() => {
+        let dead = false;
+        api.epubInfo(book.id)
+            .then((i) => {
+                if (dead) return;
+                setInfo(i);
+                setSpine((s) => Math.min(Math.max(0, s), i.spine.length - 1));
+            })
+            .catch((e) => !dead && setError(errorMessage(e)));
+        api.library()
+            .then((l) => !dead && setMarks(l.bookmarks.filter((m) => m.bookId === book.id)))
+            .catch(() => {});
+        return () => {
+            dead = true;
+        };
+    }, [book.id]);
+
+    // Fetch the chapter, and give the frame an empty page to fill in once it has loaded
+    useEffect(() => {
+        if (!info) return;
+        let dead = false;
+        const url = bookUrl(book.id, info.spine[spine]);
+        (async () => {
+            try {
+                const res = await fetch(url);
+                if (!res.ok) throw new Error(`Couldn't load this chapter (${res.status})`);
+                const doc = parseChapter(await res.text());
+                if (dead) return;
+                xmlRef.current = doc;
+                chapterUrl.current = url;
+                pos.current = { ...pos.current, spine, ready: false };
+                setFrame({
+                    key: spine,
+                    html: `<!doctype html><html><head><meta charset="utf-8"><base href="${escapeAttr(url)}"></head><body></body></html>`,
+                });
+            } catch (e) {
+                if (!dead) setError(errorMessage(e));
+            }
+        })();
+        return () => {
+            dead = true;
+        };
+    }, [info, spine, book.id]);
+
+    // ---- saving progress -----------------------------------------------------------
+    const save = useCallback(async () => {
+        const p = pos.current;
+        const total = infoRef.current?.spine.length ?? 1;
+        if (!p.ready) return;
+        const within = settingsRef.current.mode === "paged" ? (p.page + 1) / p.pages : p.frac;
+        const progress = Math.min(1, (p.spine + within) / total);
+        dirty.current = false;
+        await api.saveProgress(book.id, progress, { spine: p.spine, frac: p.frac } satisfies EpubPosition).catch(() => {});
+    }, [book.id]);
+
+    const scheduleSave = useCallback(() => {
+        dirty.current = true;
+        window.clearTimeout(saveTimer.current);
+        saveTimer.current = window.setTimeout(save, 700);
+    }, [save]);
+
+    useEffect(() => {
+        const onHide = () => document.visibilityState === "hidden" && dirty.current && save();
+        document.addEventListener("visibilitychange", onHide);
+        return () => {
+            document.removeEventListener("visibilitychange", onHide);
+            window.clearTimeout(saveTimer.current);
+            if (dirty.current) save();
+        };
+    }, [save]);
+
+    const close = useCallback(async () => {
+        window.clearTimeout(saveTimer.current);
+        if (dirty.current) await save();
+        onClose();
+    }, [save, onClose]);
+
+    // ---- laying the chapter out ----------------------------------------------------
+    const layout = useCallback(
+        (target?: Target) => {
+            const el = frameRef.current;
+            const doc = el?.contentDocument;
+            const win = el?.contentWindow;
+            const style = doc?.getElementById("omnireader-style");
+            if (!el || !doc || !win || !doc.body || !style) return;
+            const w = el.clientWidth;
+            const h = el.clientHeight;
+            if (w === 0 || h === 0) return;
+            const s = settingsRef.current;
+            const p = pos.current;
+            const want = target?.frac ?? p.frac;
+            style.textContent = buildCss(s, themeRef.current, w, h);
+            const root = doc.documentElement;
+            const anchor = target?.fragment ? findFragment(doc, target.fragment) : null;
+
+            if (s.mode === "paged") {
+                // The last page's right-hand margin isn't part of the text, so without help the browser
+                // can't scroll that far and the final page sits a little off. A marker stretches the page.
+                const end = doc.querySelector<HTMLElement>(".omnireader-end");
+                if (end) end.style.left = "0px";
+                p.pages = Math.max(1, Math.round((root.scrollWidth + s.margin) / w));
+                if (end) end.style.left = `${p.pages * w - 1}px`;
+                let page = Math.floor(want * p.pages + 1e-6);
+                if (target?.end) page = p.pages - 1;
+                if (anchor) page = Math.floor((anchor.getBoundingClientRect().left + root.scrollLeft) / w);
+                p.page = Math.min(p.pages - 1, Math.max(0, page));
+                win.scrollTo(p.page * w, 0);
+                p.frac = p.page / p.pages;
+            } else {
+                p.pages = 1;
+                // Leave nothing behind from paged mode: the page marker and the sideways offset
+                const end = doc.querySelector<HTMLElement>(".omnireader-end");
+                if (end) end.style.left = "0px";
+                root.scrollLeft = 0;
+                const max = Math.max(0, root.scrollHeight - root.clientHeight);
+                let top = want * max;
+                if (target?.end) top = max;
+                if (anchor) top = anchor.getBoundingClientRect().top + root.scrollTop - 8;
+                root.scrollTop = top;
+                p.frac = max > 0 ? Math.min(1, root.scrollTop / max) : 0;
+            }
+            p.ready = true;
+            setFrac(p.frac);
+            setPages(p.pages);
+            doc.body.style.visibility = "visible";
+        },
+        [],
+    );
+
+    const scheduleLayout = useCallback(() => {
+        window.clearTimeout(layoutTimer.current);
+        layoutTimer.current = window.setTimeout(() => pos.current.ready && layout(), 150);
+    }, [layout]);
+
+    // ---- moving around -------------------------------------------------------------
+    const goChapter = useCallback(
+        (index: number, target: Target = { frac: 0 }) => {
+            const total = infoRef.current?.spine.length ?? 0;
+            if (index < 0 || index >= total) return;
+            if (index === pos.current.spine && pos.current.ready) {
+                layout(target);
+                scheduleSave();
+                return;
+            }
+            pending.current = target;
+            pos.current = { ...pos.current, ready: false, frac: target.frac ?? 0 };
+            setSpine(index);
+        },
+        [layout, scheduleSave],
+    );
+
+    const turn = useCallback(
+        (dir: 1 | -1) => {
+            const el = frameRef.current;
+            const win = el?.contentWindow;
+            const doc = el?.contentDocument;
+            if (!el || !win || !doc || !pos.current.ready) return;
+            const p = pos.current;
+            if (settingsRef.current.mode === "paged") {
+                const next = p.page + dir;
+                if (next >= 0 && next < p.pages) {
+                    p.page = next;
+                    p.frac = next / p.pages;
+                    win.scrollTo(next * el.clientWidth, 0);
+                    setFrac(p.frac);
+                    scheduleSave();
+                } else goChapter(p.spine + dir, dir > 0 ? { frac: 0 } : { end: true });
+            } else {
+                const root = doc.documentElement;
+                const max = root.scrollHeight - root.clientHeight;
+                if (dir > 0 && root.scrollTop >= max - 2) goChapter(p.spine + 1, { frac: 0 });
+                else if (dir < 0 && root.scrollTop <= 2) goChapter(p.spine - 1, { end: true });
+                else root.scrollBy({ top: dir * root.clientHeight * 0.9, behavior: "smooth" });
+            }
+        },
+        [goChapter, scheduleSave],
+    );
+
+    const openLink = useCallback(
+        (href: string) => {
+            const i = infoRef.current;
+            if (!href || !i) return;
+            if (href.startsWith("#")) {
+                layout({ fragment: href.slice(1) });
+                scheduleSave();
+                return;
+            }
+            let url: URL;
+            try {
+                url = new URL(href, chapterUrl.current);
+            } catch {
+                return;
+            }
+            const path = bookPathFromUrl(book.id, url.href);
+            if (path === null) return; // links to the web aren't followed
+            const index = i.spine.findIndex((s) => s === path || s.toLowerCase() === path.toLowerCase());
+            if (index >= 0) goChapter(index, url.hash ? { fragment: url.hash.slice(1) } : { frac: 0 });
+        },
+        [book.id, goChapter, layout, scheduleSave],
+    );
+
+    const keyHandler = useRef<(e: KeyboardEvent) => void>(() => {});
+    keyHandler.current = (e) => {
+        if (e.ctrlKey || e.metaKey || e.altKey) return;
+        switch (e.key) {
+            case "ArrowRight":
+            case "ArrowDown":
+                if (e.key === "ArrowDown" && !paged) return;
+                e.preventDefault();
+                turn(1);
+                break;
+            case "ArrowLeft":
+            case "ArrowUp":
+                if (e.key === "ArrowUp" && !paged) return;
+                e.preventDefault();
+                turn(-1);
+                break;
+            case " ":
+                e.preventDefault();
+                turn(e.shiftKey ? -1 : 1);
+                break;
+            case "Escape":
+                if (panel) setPanel(null);
+                else close();
+                break;
+        }
+    };
+
+    useEffect(() => {
+        const handler = (e: KeyboardEvent) => keyHandler.current(e);
+        window.addEventListener("keydown", handler);
+        return () => window.removeEventListener("keydown", handler);
+    }, []);
+
+    // ---- filling the frame once it has loaded ---------------------------------------
+    const handlersRef = useRef({ turn, goChapter, openLink, scheduleSave, scheduleLayout });
+    handlersRef.current = { turn, goChapter, openLink, scheduleSave, scheduleLayout };
+
+    const onFrameLoad = useCallback(async () => {
+        const el = frameRef.current;
+        const doc = el?.contentDocument;
+        const win = el?.contentWindow;
+        const xml = xmlRef.current;
+        if (!el || !doc || !win || !xml || doc.getElementById("omnireader-style")) return;
+        const token = ++loadToken.current;
+        doc.body.style.visibility = "hidden";
+
+        // The book's own styles first, then ours, so ours can win
+        const head = xml.getElementsByTagName("head")[0];
+        Array.from(head?.children ?? []).forEach((n) => {
+            const tag = n.localName.toLowerCase();
+            const isSheet = tag === "link" && (n.getAttribute("rel") ?? "").toLowerCase().includes("stylesheet");
+            if (isSheet || tag === "style") doc.head.appendChild(doc.importNode(n, true));
+        });
+        const body = xml.getElementsByTagName("body")[0];
+        Array.from(body?.childNodes ?? []).forEach((n) => doc.body.appendChild(doc.importNode(n, true)));
+        doc.querySelectorAll("script,iframe,object,embed").forEach((n) => n.remove());
+
+        const total = infoRef.current?.spine.length ?? 1;
+        const nav = doc.createElement("div");
+        nav.className = "omnireader-nav";
+        const makeBtn = (label: string, dir: string) => {
+            const b = doc.createElement("button");
+            b.textContent = label;
+            b.dataset.nav = dir;
+            nav.appendChild(b);
+        };
+        if (pos.current.spine > 0) makeBtn("Previous chapter", "prev");
+        else nav.appendChild(doc.createElement("span"));
+        if (pos.current.spine < total - 1) makeBtn("Next chapter", "next");
+        doc.body.appendChild(nav);
+        const endMarker = doc.createElement("div");
+        endMarker.className = "omnireader-end";
+        doc.body.appendChild(endMarker);
+
+        const style = doc.createElement("style");
+        style.id = "omnireader-style";
+        doc.head.appendChild(style);
+
+        // Input inside the frame
+        doc.addEventListener("keydown", (e) => keyHandler.current(e));
+        doc.addEventListener("click", (e) => {
+            const target = e.target as Element;
+            const navBtn = target.closest?.("[data-nav]") as HTMLElement | null;
+            if (navBtn) {
+                const dir = navBtn.dataset.nav === "next" ? 1 : -1;
+                handlersRef.current.goChapter(pos.current.spine + dir, dir > 0 ? { frac: 0 } : { end: true });
+                return;
+            }
+            const link = target.closest?.("a");
+            if (link) {
+                e.preventDefault();
+                handlersRef.current.openLink(link.getAttribute("href") ?? link.getAttribute("xlink:href") ?? "");
+                return;
+            }
+            if (win.getSelection()?.toString()) return;
+            const x = e.clientX / win.innerWidth;
+            if (settingsRef.current.mode === "paged" && x < 0.28) handlersRef.current.turn(-1);
+            else if (settingsRef.current.mode === "paged" && x > 0.72) handlersRef.current.turn(1);
+            else setChrome((c) => !c);
+        });
+        let touchStart: { x: number; y: number } | null = null;
+        doc.addEventListener("touchstart", (e) => {
+            touchStart = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+        });
+        doc.addEventListener("touchend", (e) => {
+            if (!touchStart || settingsRef.current.mode !== "paged") return;
+            const dx = e.changedTouches[0].clientX - touchStart.x;
+            const dy = e.changedTouches[0].clientY - touchStart.y;
+            touchStart = null;
+            if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5) handlersRef.current.turn(dx < 0 ? 1 : -1);
+        });
+        let lastWheel = 0;
+        doc.addEventListener(
+            "wheel",
+            (e) => {
+                if (settingsRef.current.mode !== "paged") return;
+                e.preventDefault();
+                const now = Date.now();
+                if (now - lastWheel < 350 || Math.abs(e.deltaY) < 4) return;
+                lastWheel = now;
+                handlersRef.current.turn(e.deltaY > 0 ? 1 : -1);
+            },
+            { passive: false },
+        );
+        let ticking = false;
+        win.addEventListener("scroll", () => {
+            if (settingsRef.current.mode !== "scroll" || !pos.current.ready || ticking) return;
+            ticking = true;
+            requestAnimationFrame(() => {
+                ticking = false;
+                const root = doc.documentElement;
+                const max = Math.max(1, root.scrollHeight - root.clientHeight);
+                pos.current.frac = Math.min(1, root.scrollTop / max);
+                setFrac(pos.current.frac);
+                handlersRef.current.scheduleSave();
+            });
+        });
+        // Late-loading images change the chapter's length
+        doc.addEventListener("load", () => handlersRef.current.scheduleLayout(), true);
+
+        await settle(doc);
+        if (token !== loadToken.current) return;
+        layout(pending.current);
+        pending.current = { frac: pos.current.frac };
+        win.focus();
+        scheduleSave();
+    }, [layout, scheduleSave]);
+
+    // Re-flow when the settings change or the window is resized
+    useEffect(() => {
+        if (pos.current.ready) layout();
+    }, [r.mode, r.fontFamily, r.fontSize, r.lineHeight, r.margin, themeId, layout]);
+
+    useEffect(() => {
+        const host = hostRef.current;
+        if (!host) return;
+        const observer = new ResizeObserver(() => scheduleLayout());
+        observer.observe(host);
+        return () => observer.disconnect();
+    }, [scheduleLayout]);
+
+    // ---- what the toolbars show ------------------------------------------------------
+    const tocSpine = useMemo(
+        () => (info ? info.toc.map((t) => info.spine.indexOf(t.href.split("#")[0])) : []),
+        [info],
+    );
+    const activeToc = useMemo(() => {
+        let found = -1;
+        tocSpine.forEach((s, i) => {
+            if (s >= 0 && s <= spine) found = i;
+        });
+        return found;
+    }, [tocSpine, spine]);
+    const chapterTitle = info && activeToc >= 0 ? info.toc[activeToc].label : `Section ${spine + 1}`;
+    const total = info?.spine.length ?? 1;
+    const overall = Math.min(1, (spine + frac + (paged ? 1 / pages : 0)) / total);
+    const percent = Math.round(overall * 100);
+
+    const [scrub, setScrub] = useState<number | null>(null);
+    useEffect(() => {
+        if (scrub === null) return;
+        const t = setTimeout(() => {
+            const value = Math.min(total - 1e-6, scrub * total);
+            goChapter(Math.floor(value), { frac: value - Math.floor(value) });
+            setScrub(null);
+        }, 300);
+        return () => clearTimeout(t);
+    }, [scrub, total, goChapter]);
+
+    const flash = (text: string) => {
+        setNote(text);
+        setTimeout(() => setNote(null), 1800);
+    };
+
+    const addMark = async () => {
+        const p = pos.current;
+        try {
+            const m = await api.addBookmark(book.id, `${chapterTitle} · ${percent}%`, overall, {
+                spine: p.spine,
+                frac: p.frac,
+            } satisfies EpubPosition);
+            setMarks((x) => [...x, m]);
+            flash("Bookmark added");
+        } catch (e) {
+            flash(errorMessage(e));
+        }
+    };
+
+    const jumpToc = (href: string) => {
+        const [path, fragment] = href.split("#");
+        const index = info?.spine.indexOf(path) ?? -1;
+        if (index < 0) return;
+        setPanel(null);
+        goChapter(index, fragment ? { fragment } : { frac: 0 });
+    };
+
+    const jumpMark = (m: Bookmark) => {
+        const p = m.position as Partial<EpubPosition>;
+        setPanel(null);
+        goChapter(p.spine ?? 0, { frac: p.frac ?? 0 });
+    };
+
+    const fg = { color: theme.fg };
+    const muted = { color: theme.muted };
+
+    return (
+        <div
+            className="fixed inset-0 flex flex-col"
+            style={{ background: theme.bg, color: theme.fg, paddingTop: "env(safe-area-inset-top)", paddingBottom: "env(safe-area-inset-bottom)" }}
+        >
+            {/* Top: the chapter name, or the toolbar */}
+            <div className="flex h-12 shrink-0 items-center gap-1 px-2" style={{ borderBottom: `1px solid ${theme.muted}33` }}>
+                {chrome ? (
+                    <>
+                        <IconButton neutral label="Back to library" onClick={close}>
+                            <ArrowLeft size={18} style={fg} />
+                        </IconButton>
+                        <div className="min-w-0 flex-1 truncate px-2 text-center text-[13px]" style={muted}>
+                            {book.title}
+                        </div>
+                        <IconButton neutral label="Contents and bookmarks" onClick={() => setPanel(panel === "toc" ? null : "toc")} active={panel === "toc"}>
+                            <List size={18} style={fg} />
+                        </IconButton>
+                        <IconButton neutral label="Add bookmark" onClick={addMark}>
+                            <BookmarkIcon size={18} style={fg} />
+                        </IconButton>
+                        <IconButton neutral label="Text settings" onClick={() => setPanel(panel === "type" ? null : "type")} active={panel === "type"}>
+                            <Type size={18} style={fg} />
+                        </IconButton>
+                    </>
+                ) : (
+                    <div className="w-full truncate px-3 text-center text-xs" style={muted}>
+                        {chapterTitle}
+                    </div>
+                )}
+            </div>
+
+            {/* The text */}
+            <div ref={hostRef} className="relative mx-auto min-h-0 w-full max-w-[780px] flex-1">
+                {error ? (
+                    <div className="flex h-full flex-col items-center justify-center gap-3 px-8 text-center">
+                        <p className="font-serif text-xl">This book couldn't be opened</p>
+                        <p className="max-w-sm text-[13px]" style={muted}>
+                            {error}
+                        </p>
+                        <button
+                            type="button"
+                            onClick={close}
+                            className="rounded-lg border px-4 py-2 text-[13px]"
+                            style={{ borderColor: `${theme.muted}66` }}
+                        >
+                            Back to library
+                        </button>
+                    </div>
+                ) : frame ? (
+                    <iframe
+                        key={frame.key}
+                        ref={frameRef}
+                        title={book.title}
+                        sandbox="allow-same-origin"
+                        srcDoc={frame.html}
+                        onLoad={onFrameLoad}
+                        className="absolute inset-0 size-full border-0"
+                        style={{ background: theme.bg }}
+                    />
+                ) : null}
+                {note ? (
+                    <div
+                        role="status"
+                        className="absolute bottom-4 left-1/2 -translate-x-1/2 rounded-full px-4 py-2 text-[13px]"
+                        style={{ background: theme.fg, color: theme.bg }}
+                    >
+                        {note}
+                    </div>
+                ) : null}
+            </div>
+
+            {/* Bottom: where you are, or a scrubber */}
+            <div className="flex h-10 shrink-0 items-center gap-3 px-4 text-xs" style={{ borderTop: `1px solid ${theme.muted}33`, ...muted }}>
+                {chrome ? (
+                    <>
+                        <input
+                            type="range"
+                            min={0}
+                            max={1000}
+                            value={Math.round((scrub ?? overall) * 1000)}
+                            onChange={(e) => setScrub(Number(e.target.value) / 1000)}
+                            aria-label="Position in the book"
+                            className="h-1 flex-1 cursor-pointer"
+                            style={{ accentColor: theme.link }}
+                        />
+                        <span className="w-9 text-right font-mono">{percent}%</span>
+                    </>
+                ) : (
+                    <div className="flex w-full justify-between font-mono">
+                        <span>
+                            {paged ? `${Math.min(pages, Math.floor(frac * pages) + 1)} / ${pages}` : ""}
+                        </span>
+                        <span>{percent}%</span>
+                    </div>
+                )}
+            </div>
+
+            {/* Contents and bookmarks */}
+            {panel === "toc" ? (
+                <div className="absolute inset-0 z-20 flex" role="dialog" aria-label="Contents and bookmarks">
+                    <div
+                        className="flex h-full w-[min(360px,90vw)] flex-col"
+                        style={{ background: theme.bg, borderRight: `1px solid ${theme.muted}44` }}
+                    >
+                        <div className="flex items-center gap-1 px-3 py-2" style={{ borderBottom: `1px solid ${theme.muted}33` }}>
+                            {(["contents", "bookmarks"] as const).map((t) => (
+                                <button
+                                    key={t}
+                                    type="button"
+                                    onClick={() => setTab(t)}
+                                    className="rounded-lg px-3 py-1.5 text-[13px] capitalize"
+                                    style={tab === t ? { background: `${theme.muted}33` } : muted}
+                                >
+                                    {t}
+                                </button>
+                            ))}
+                            <div className="flex-1" />
+                            <IconButton neutral label="Close" onClick={() => setPanel(null)}>
+                                <X size={16} style={fg} />
+                            </IconButton>
+                        </div>
+                        <div className="min-h-0 flex-1 overflow-y-auto py-1">
+                            {tab === "contents" ? (
+                                info?.toc.map((t, i) => (
+                                    <button
+                                        key={i}
+                                        type="button"
+                                        onClick={() => jumpToc(t.href)}
+                                        className="block w-full truncate px-4 py-2 text-left text-[13px]"
+                                        style={{
+                                            paddingLeft: 16 + t.level * 16,
+                                            ...(i === activeToc ? { background: `${theme.muted}26`, fontWeight: 500 } : {}),
+                                        }}
+                                    >
+                                        {t.label}
+                                    </button>
+                                ))
+                            ) : marks.length === 0 ? (
+                                <p className="px-4 py-6 text-[13px]" style={muted}>
+                                    No bookmarks in this book yet. Use the bookmark button in the toolbar.
+                                </p>
+                            ) : (
+                                marks.map((m) => (
+                                    <div key={m.id} className="flex items-center">
+                                        <button
+                                            type="button"
+                                            onClick={() => jumpMark(m)}
+                                            className="min-w-0 flex-1 truncate px-4 py-2 text-left text-[13px]"
+                                        >
+                                            {m.label}
+                                        </button>
+                                        <IconButton
+                                            label="Remove bookmark"
+                                            onClick={async () => {
+                                                await api.removeBookmark(m.id);
+                                                setMarks((x) => x.filter((y) => y.id !== m.id));
+                                            }}
+                                        >
+                                            <X size={14} style={muted} />
+                                        </IconButton>
+                                    </div>
+                                ))
+                            )}
+                        </div>
+                    </div>
+                    <button type="button" aria-label="Close panel" className="flex-1" onClick={() => setPanel(null)} />
+                </div>
+            ) : null}
+
+            {/* Text settings */}
+            {panel === "type" ? (
+                <div className="absolute inset-0 z-20 flex items-end justify-center sm:items-start sm:justify-end">
+                    <button type="button" aria-label="Close panel" className="absolute inset-0" onClick={() => setPanel(null)} />
+                    <div
+                        className="relative w-full rounded-t-2xl p-5 sm:mr-3 sm:mt-14 sm:w-80 sm:rounded-2xl"
+                        style={{ background: theme.bg, border: `1px solid ${theme.muted}44` }}
+                        role="dialog"
+                        aria-label="Text settings"
+                    >
+                        <TypeSettings r={r} />
+                    </div>
+                </div>
+            ) : null}
+        </div>
+    );
+}
+
+function Row({ label, children }: { label: string; children: React.ReactNode }) {
+    return (
+        <div className="mb-4 last:mb-0">
+            <div className="mb-1.5 text-xs opacity-60">{label}</div>
+            {children}
+        </div>
+    );
+}
+
+function Seg<T extends string>({
+    value,
+    options,
+    onChange,
+}: {
+    value: T;
+    options: { id: T; label: string }[];
+    onChange: (v: T) => void;
+}) {
+    return (
+        <div className="flex gap-1 rounded-lg p-0.5" style={{ background: "#7f7f7f22" }}>
+            {options.map((o) => (
+                <button
+                    key={o.id}
+                    type="button"
+                    onClick={() => onChange(o.id)}
+                    aria-pressed={value === o.id}
+                    className="flex-1 rounded-md px-3 py-1.5 text-[13px]"
+                    style={value === o.id ? { background: "#7f7f7f44", fontWeight: 500 } : { opacity: 0.7 }}
+                >
+                    {o.label}
+                </button>
+            ))}
+        </div>
+    );
+}
+
+function TypeSettings({ r }: { r: Settings["reader"] }) {
+    const set = (patch: Partial<Settings["reader"]>) => updateSettings({ reader: patch });
+    const appDark = useAppDark();
+    const accent = READER_THEMES[resolveReaderTheme(r.theme, appDark)].link;
+    const choices: ReaderThemeChoice[] = ["auto", "light", "sepia", "dark", "black"];
+    return (
+        <div>
+            <Row label="Layout">
+                <Seg
+                    value={r.mode}
+                    onChange={(mode) => set({ mode })}
+                    options={[
+                        { id: "paged", label: "Pages" },
+                        { id: "scroll", label: "Scroll" },
+                    ]}
+                />
+            </Row>
+            <Row label="Font">
+                <Seg
+                    value={r.fontFamily}
+                    onChange={(fontFamily) => set({ fontFamily })}
+                    options={[
+                        { id: "serif", label: "Serif" },
+                        { id: "sans", label: "Sans" },
+                    ]}
+                />
+            </Row>
+            <Row label={`Size · ${r.fontSize}`}>
+                <div className="flex items-center gap-2">
+                    <button
+                        type="button"
+                        aria-label="Smaller text"
+                        onClick={() => set({ fontSize: Math.max(12, r.fontSize - 1) })}
+                        className="flex size-9 items-center justify-center rounded-lg"
+                        style={{ background: "#7f7f7f22" }}
+                    >
+                        <Minus size={16} />
+                    </button>
+                    <input
+                        type="range"
+                        min={12}
+                        max={32}
+                        value={r.fontSize}
+                        onChange={(e) => set({ fontSize: Number(e.target.value) })}
+                        aria-label="Text size"
+                        className="flex-1"
+                        style={{ accentColor: accent }}
+                    />
+                    <button
+                        type="button"
+                        aria-label="Larger text"
+                        onClick={() => set({ fontSize: Math.min(32, r.fontSize + 1) })}
+                        className="flex size-9 items-center justify-center rounded-lg"
+                        style={{ background: "#7f7f7f22" }}
+                    >
+                        <Plus size={16} />
+                    </button>
+                </div>
+            </Row>
+            <Row label={`Line spacing · ${r.lineHeight.toFixed(1)}`}>
+                <input
+                    type="range"
+                    min={1.2}
+                    max={2.4}
+                    step={0.1}
+                    value={r.lineHeight}
+                    onChange={(e) => set({ lineHeight: Number(e.target.value) })}
+                    aria-label="Line spacing"
+                    className="w-full"
+                    style={{ accentColor: accent }}
+                />
+            </Row>
+            <Row label={`Margins · ${r.margin}`}>
+                <input
+                    type="range"
+                    min={8}
+                    max={96}
+                    step={4}
+                    value={r.margin}
+                    onChange={(e) => set({ margin: Number(e.target.value) })}
+                    aria-label="Margins"
+                    className="w-full"
+                    style={{ accentColor: accent }}
+                />
+            </Row>
+            <Row label="Theme">
+                <div className="flex gap-2">
+                    {choices.map((id) => {
+                        const t = READER_THEMES[resolveReaderTheme(id, appDark)];
+                        const label = id === "auto" ? "Auto" : t.label;
+                        return (
+                            <button
+                                key={id}
+                                type="button"
+                                onClick={() => set({ theme: id })}
+                                aria-label={label}
+                                aria-pressed={r.theme === id}
+                                className="flex h-12 flex-1 items-center justify-center rounded-lg text-xs"
+                                style={{
+                                    background: t.bg,
+                                    color: t.fg,
+                                    border: `2px solid ${r.theme === id ? t.link : "#7f7f7f55"}`,
+                                }}
+                            >
+                                {id === "auto" ? "Auto" : "Aa"}
+                            </button>
+                        );
+                    })}
+                </div>
+            </Row>
+        </div>
+    );
+}

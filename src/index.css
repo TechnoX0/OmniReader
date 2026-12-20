@@ -1,0 +1,149 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:is(.dark *));
+
+@theme inline {
+    --font-sans: "Geist Variable", ui-sans-serif, system-ui, sans-serif;
+    --font-mono: "Geist Mono Variable", ui-monospace, "SFMono-Regular", monospace;
+    --font-serif: "Newsreader Variable", Georgia, "Times New Roman", serif;
+    --color-background: var(--background);
+    --color-foreground: var(--foreground);
+    --color-popover: var(--popover);
+    --color-primary: var(--primary);
+    --color-primary-foreground: var(--primary-foreground);
+    --color-secondary: var(--secondary);
+    --color-muted-foreground: var(--muted-foreground);
+    --color-faint: var(--faint);
+    --color-accent: var(--accent);
+    --color-destructive: var(--destructive);
+    --color-border: var(--border);
+    --color-hairline: var(--hairline);
+    --color-selected: var(--selected);
+}
+
+/* Warm paper and ink by day, warm near-black by night, with one amber accent for the thing to press */
+:root {
+    --hairline: #ebe7dd;
+    --selected: #fbf3de;
+    --background: #faf8f4;
+    --foreground: #1a1917;
+    --popover: #ffffff;
+    --primary: #f5a524;
+    --primary-foreground: #18140a;
+    --secondary: #f1eee6;
+    --muted-foreground: #625e56;
+    --faint: #716d64;
+    --accent: #ece8dd;
+    --destructive: #dc2626;
+    --border: #e3dfd4;
+}
+
+.dark {
+    --hairline: #1c1c1a;
+    --selected: #141413;
+    --background: #0b0b0c;
+    --foreground: #f1efe9;
+    --popover: #151514;
+    --primary: #f5a524;
+    --primary-foreground: #18140a;
+    --secondary: #181817;
+    --muted-foreground: #9c9992;
+    --faint: #85827a;
+    --accent: #222220;
+    --destructive: #f87171;
+    --border: #242422;
+}
+
+/* Tell the browser which theme this is, so its own widgets (select menus, scrollbars) match */
+:root {
+    color-scheme: light;
+}
+.dark {
+    color-scheme: dark;
+}
+
+/* Scrollbars: thin, no arrows, only a quiet thumb */
+::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+}
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
+    background: transparent;
+}
+::-webkit-scrollbar-thumb {
+    background: color-mix(in oklab, var(--muted-foreground) 30%, transparent);
+    border-radius: 9999px;
+    border: 2px solid transparent;
+    background-clip: content-box;
+}
+::-webkit-scrollbar-thumb:hover {
+    background: color-mix(in oklab, var(--muted-foreground) 55%, transparent);
+    background-clip: content-box;
+}
+::-webkit-scrollbar-button {
+    display: none;
+}
+@supports not selector(::-webkit-scrollbar) {
+    * {
+        scrollbar-width: thin;
+        scrollbar-color: color-mix(in oklab, var(--muted-foreground) 35%, transparent) transparent;
+    }
+}
+/* The comic viewer is always dark, whatever the app theme is */
+.scroll-on-dark::-webkit-scrollbar-thumb {
+    background: rgba(255, 255, 255, 0.3);
+    background-clip: content-box;
+}
+.scroll-on-dark::-webkit-scrollbar-thumb:hover {
+    background: rgba(255, 255, 255, 0.55);
+    background-clip: content-box;
+}
+
+html,
+body,
+#root {
+    height: 100%;
+}
+
+body {
+    margin: 0;
+    background: var(--background);
+    color: var(--foreground);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    overscroll-behavior: none;
+    -webkit-tap-highlight-color: transparent;
+}
+
+button,
+input,
+select {
+    font: inherit;
+    color: inherit;
+}
+
+button {
+    cursor: pointer;
+}
+
+:focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: 2px;
+}
+
+/* A quick fade for screens as they change */
+@keyframes page-in {
+    from {
+        opacity: 0;
+    }
+}
+.page-in {
+    animation: page-in 180ms ease-out backwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .page-in {
+        animation: none;
+    }
+}
