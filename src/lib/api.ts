@@ -29,9 +29,24 @@ export interface Bookmark {
     created: number;
 }
 
+/** A marked passage in an EPUB. start and end count characters of the chapter's text. */
+export interface Highlight {
+    id: string;
+    bookId: string;
+    spine: number;
+    start: number;
+    end: number;
+    text: string;
+    note: string;
+    created: number;
+}
+
 export interface Library {
     books: Book[];
     bookmarks: Bookmark[];
+    highlights: Highlight[];
+    /** Seconds read on each day, keyed "2026-12-21" */
+    readingDays: Record<string, number>;
 }
 
 export interface TocItem {
@@ -56,6 +71,7 @@ export interface RestoreSummary {
     matched: number;
     unmatched: number;
     bookmarks: number;
+    highlights: number;
     settings: unknown | null;
 }
 
@@ -63,6 +79,8 @@ export interface RestoreSummary {
 export interface EpubPosition {
     spine: number;
     frac: number;
+    /** Only when opening at a highlight: the characters of the chapter to bring into view */
+    range?: { start: number; end: number };
 }
 
 export interface ComicPosition {
@@ -115,6 +133,14 @@ export const api = {
     addBookmark: (bookId: string, label: string, progress: number, position: unknown) =>
         invoke<Bookmark>("add_bookmark", { bookId, label, progress, position }),
     removeBookmark: (id: string) => invoke<void>("remove_bookmark", { id }),
+    addHighlight: (bookId: string, spine: number, start: number, end: number, text: string, note: string) =>
+        invoke<Highlight>("add_highlight", { bookId, spine, start, end, text, note }),
+    setHighlightNote: (id: string, note: string) => invoke<void>("set_highlight_note", { id, note }),
+    removeHighlight: (id: string) => invoke<void>("remove_highlight", { id }),
+    updateBookInfo: (id: string, title: string, author: string) =>
+        invoke<Book>("update_book_info", { id, title, author }),
+    addReadingTime: (day: string, seconds: number) => invoke<void>("add_reading_time", { day, seconds }),
+    scanFolder: (path: string) => invoke<ImportResult[]>("scan_folder", { path }),
     exportBackup: (settings: unknown) => invoke<string>("export_backup", { settings }),
     restoreBackup: (json: string) => invoke<RestoreSummary>("restore_backup", { json }),
 };

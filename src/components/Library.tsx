@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { ask, open as openDialog } from "@tauri-apps/plugin-dialog";
-import { BookOpen, FileUp, MoreHorizontal, Plus, Search } from "lucide-react";
+import { BookOpen, FileUp, LayoutGrid, List, MoreHorizontal, Plus, Search } from "lucide-react";
 import {
     api,
     coverUrl,
@@ -12,7 +12,9 @@ import {
     type ImportResult,
     type Status,
 } from "@/lib/api";
-import { Chip, PageTitle, PrimaryButton, useDismiss } from "./ui";
+import { updateSettings, useSettings } from "@/lib/settings";
+import { canSelfUpdate } from "@/lib/update";
+import { Chip, GhostButton, IconButton, PageTitle, PrimaryButton, useDismiss } from "./ui";
 
 type TypeFilter = "all" | "epub" | "cbz";
 type Sort = "recent" | "title" | "author" | "added";
@@ -42,8 +44,53 @@ function summarize(results: ImportResult[]): string {
     return parts.join(" · ");
 }
 
+function EditDialog({ book, onClose, onSaved }: { book: Book; onClose: () => void; onSaved: () => void }) {
+    const [title, setTitle] = useState(book.title);
+    const [author, setAuthor] = useState(book.author);
+    const [error, setError] = useState<string | null>(null);
+
+    const save = async () => {
+        try {
+            await api.updateBookInfo(book.id, title, author);
+            onSaved();
+            onClose();
+        } catch (e) {
+            setError(errorMessage(e));
+        }
+    };
+
+    const field = "w-full rounded-lg border border-border bg-transparent px-3 py-2 text-[13px] outline-none focus:border-foreground/40";
+    return (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-background/80 p-4" role="dialog" aria-label="Edit details">
+            <form
+                onSubmit={(e) => {
+                    e.preventDefault();
+                    save();
+                }}
+                className="w-full max-w-sm rounded-2xl border border-border bg-popover p-5 shadow-lg"
+            >
+                <h2 className="font-serif text-xl">Edit details</h2>
+                <label className="mt-4 block text-xs text-faint">
+                    Title
+                    <input value={title} onChange={(e) => setTitle(e.target.value)} autoFocus className={`${field} mt-1`} />
+                </label>
+                <label className="mt-3 block text-xs text-faint">
+                    Author
+                    <input value={author} onChange={(e) => setAuthor(e.target.value)} className={`${field} mt-1`} />
+                </label>
+                {error ? <p className="mt-3 text-[13px] text-destructive">{error}</p> : null}
+                <div className="mt-5 flex justify-end gap-2">
+                    <GhostButton onClick={onClose}>Cancel</GhostButton>
+                    <PrimaryButton onClick={save}>Save</PrimaryButton>
+                </div>
+            </form>
+        </div>
+    );
+}
+
 function RowMenu({ book, onChanged }: { book: Book; onChanged: () => void }) {
     const [open, setOpen] = useState(false);
+    const [editing, setEditing] = useState(false);
     const ref = useRef<HTMLDivElement>(null);
     useDismiss(ref, () => setOpen(false), open);
 
@@ -96,6 +143,16 @@ function RowMenu({ book, onChanged }: { book: Book; onChanged: () => void }) {
                     <div className="my-1 border-t border-hairline" />
                     <button
                         type="button"
+                        onClick={() => {
+                            setOpen(false);
+                            setEditing(true);
+                        }}
+                        className="w-full rounded-lg px-3 py-2 text-left text-muted-foreground hover:bg-secondary"
+                    >
+                        Edit details
+                    </button>
+                    <button
+                        type="button"
                         onClick={remove}
                         className="w-full rounded-lg px-3 py-2 text-left text-destructive hover:bg-secondary"
                     >
@@ -103,6 +160,7 @@ function RowMenu({ book, onChanged }: { book: Book; onChanged: () => void }) {
                     </button>
                 </div>
             ) : null}
+            {editing ? <EditDialog book={book} onClose={() => setEditing(false)} onSaved={onChanged} /> : null}
         </div>
     );
 }
@@ -125,6 +183,7 @@ export function Library({
     const [notice, setNotice] = useState<string | null>(null);
     const [busy, setBusy] = useState(false);
     const [dragging, setDragging] = useState(false);
+    const { libraryView: view, watchFolder } = useSettings();
 
     const importPaths = useCallback(
         async (paths: string[]) => {
@@ -147,7 +206,7 @@ export function Library({
     const pick = async () => {
         const picked = await openDialog({
             multiple: true,
-            filters: [{ name: "Books and comics", extensions: ["epub", "cbz"] }],
+            filters: [{ name: "Books and comics", extensions: ["epub", "cbz", "cbr"] }],
         });
         if (picked) await importPaths(Array.isArray(picked) ? picked : [picked]);
     };
@@ -174,6 +233,33 @@ export function Library({
             unlisten?.();
         };
     }, []);
+
+    // Desktop: look through the chosen folder for new books when the library opens and when you come back to it
+    const lastScan = useRef(0);
+    const changedRef = useRef(onChanged);
+    changedRef.current = onChanged;
+    useEffect(() => {
+        if (!watchFolder || !canSelfUpdate()) return;
+        let stopped = false;
+        const scan = async () => {
+            if (Date.now() - lastScan.current < 15_000) return;
+            lastScan.current = Date.now();
+            try {
+                const results = await api.scanFolder(watchFolder);
+                if (stopped || results.length === 0) return;
+                setNotice(`From your folder: ${summarize(results)}`);
+                changedRef.current();
+            } catch {
+                // The folder may be on a drive that isn't connected: try again next time
+            }
+        };
+        scan();
+        window.addEventListener("focus", scan);
+        return () => {
+            stopped = true;
+            window.removeEventListener("focus", scan);
+        };
+    }, [watchFolder]);
 
     useEffect(() => {
         if (!notice) return;
@@ -277,6 +363,12 @@ export function Library({
                             className="w-full bg-transparent outline-none placeholder:text-faint"
                         />
                     </label>
+                    <IconButton
+                        label={view === "list" ? "Show covers" : "Show list"}
+                        onClick={() => updateSettings({ libraryView: view === "list" ? "grid" : "list" })}
+                    >
+                        {view === "list" ? <LayoutGrid size={16} /> : <List size={16} />}
+                    </IconButton>
                     <select
                         value={sort}
                         onChange={(e) => setSort(e.target.value as Sort)}
@@ -329,6 +421,35 @@ export function Library({
                 <p className="border-t border-hairline py-10 text-center text-[13px] text-muted-foreground">
                     {filtering ? "Nothing matches that." : "Nothing here yet."}
                 </p>
+            ) : view === "grid" ? (
+                <ul className="grid grid-cols-[repeat(auto-fill,minmax(128px,1fr))] gap-x-4 gap-y-6 border-t border-hairline pt-5">
+                    {shown.map((b) => (
+                        <li key={b.id} className="relative">
+                            <button type="button" onClick={() => onOpen(b)} className="block w-full text-left">
+                                {b.cover ? (
+                                    <img
+                                        src={coverUrl(b.cover)}
+                                        alt=""
+                                        loading="lazy"
+                                        className="aspect-[2/3] w-full rounded-md bg-secondary object-cover"
+                                    />
+                                ) : (
+                                    <div className="flex aspect-[2/3] w-full items-center justify-center rounded-md bg-secondary text-faint">
+                                        <BookOpen size={22} />
+                                    </div>
+                                )}
+                                <div className="mt-2 line-clamp-2 text-[13px] leading-snug">{b.title}</div>
+                                <div className="mt-0.5 flex items-center justify-between gap-2 text-xs text-faint">
+                                    <span className="truncate">{b.author || "Unknown author"}</span>
+                                    <span className="shrink-0 font-mono">{progressLabel(b)}</span>
+                                </div>
+                            </button>
+                            <div className="absolute right-1 top-1 rounded-lg bg-background/80 backdrop-blur-sm">
+                                <RowMenu book={b} onChanged={onChanged} />
+                            </div>
+                        </li>
+                    ))}
+                </ul>
             ) : (
                 <ul className="border-t border-hairline">
                     {shown.map((b) => (

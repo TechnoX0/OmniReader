@@ -19,13 +19,23 @@ export interface Settings {
     };
     comic: {
         fit: "width" | "page";
+        /** page: one at a time. spread: two side by side when the window is wide. scroll: all pages in one long strip. */
+        mode: "page" | "spread" | "scroll";
     };
+    /** Phones: turn pages with the volume buttons while a book is open */
+    volumeKeys: boolean;
+    libraryView: "list" | "grid";
+    /** Desktop: a folder that is looked through for new books each time the library opens */
+    watchFolder: string | null;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
     theme: "system",
     reader: { mode: "paged", fontFamily: "serif", fontSize: 18, lineHeight: 1.7, margin: 28, theme: "auto" },
-    comic: { fit: "width" },
+    comic: { fit: "width", mode: "page" },
+    volumeKeys: true,
+    libraryView: "list",
+    watchFolder: null,
 };
 
 export const READER_THEMES: Record<ReaderTheme, { bg: string; fg: string; muted: string; link: string; label: string }> = {
@@ -43,6 +53,9 @@ function merge(base: Settings, saved: unknown): Settings {
         theme: s.theme ?? base.theme,
         reader: { ...base.reader, ...(s.reader ?? {}) },
         comic: { ...base.comic, ...(s.comic ?? {}) },
+        volumeKeys: s.volumeKeys ?? base.volumeKeys,
+        libraryView: s.libraryView ?? base.libraryView,
+        watchFolder: s.watchFolder === undefined ? base.watchFolder : s.watchFolder,
     };
 }
 
@@ -81,11 +94,17 @@ export function updateSettings(patch: {
     theme?: AppTheme;
     reader?: Partial<Settings["reader"]>;
     comic?: Partial<Settings["comic"]>;
+    volumeKeys?: boolean;
+    libraryView?: Settings["libraryView"];
+    watchFolder?: string | null;
 }) {
     commit({
         theme: patch.theme ?? current.theme,
         reader: { ...current.reader, ...patch.reader },
         comic: { ...current.comic, ...patch.comic },
+        volumeKeys: patch.volumeKeys ?? current.volumeKeys,
+        libraryView: patch.libraryView ?? current.libraryView,
+        watchFolder: patch.watchFolder === undefined ? current.watchFolder : patch.watchFolder,
     });
 }
 

@@ -9,7 +9,7 @@ use tauri::{AppHandle, State};
 use tauri_plugin_fs::{FilePath, FsExt, OpenOptions};
 
 use crate::archive::{open_zip, read_entry};
-use crate::store::{now, Book, Bookmark, Kind, LibraryData, Status, Store};
+use crate::store::{now, Book, Bookmark, Highlight, Kind, LibraryData, Status, Store};
 use crate::{comic, epub};
 
 #[derive(Serialize)]
@@ -35,6 +35,7 @@ pub struct RestoreSummary {
     pub matched: usize,
     pub unmatched: usize,
     pub bookmarks: usize,
+    pub highlights: usize,
     pub settings: Option<Value>,
 }
 
@@ -57,7 +58,9 @@ fn sniff(path: &Path) -> Result<Kind, String> {
         .map_err(|e| format!("Couldn't read the file: {e}"))?;
     let head = &head[..n];
     if head.starts_with(b"Rar!") {
-        return Err("RAR comics (CBR) aren't supported yet. Convert the file to CBZ first.".into());
+        // A CBR becomes a CBZ in place, then is read like any other comic
+        crate::rar::to_cbz(path)?;
+        return sniff(path);
     }
     if head.starts_with(b"7z") {
         return Err("7z comics (CB7) aren't supported yet. Convert the file to CBZ first.".into());
@@ -203,7 +206,24 @@ pub fn remove_book(store: State<'_, Store>, id: String) -> Result<(), String> {
         }
     }
     data.bookmarks.retain(|b| b.book_id != id);
+    data.highlights.retain(|h| h.book_id != id);
     store.save(&data)
+}
+
+/// Fixes a title or author the file got wrong
+#[tauri::command]
+pub fn update_book_info(store: State<'_, Store>, id: String, title: String, author: String) -> Result<Book, String> {
+    let title = title.trim().to_string();
+    if title.is_empty() {
+        return Err("The title can't be empty".into());
+    }
+    let mut data = store.lock();
+    let book = data.books.iter_mut().find(|b| b.id == id).ok_or("That book isn't in your library")?;
+    book.title = title;
+    book.author = author.trim().to_string();
+    let updated = book.clone();
+    store.save(&data)?;
+    Ok(updated)
 }
 
 #[tauri::command]
@@ -291,6 +311,123 @@ pub fn remove_bookmark(store: State<'_, Store>, id: String) -> Result<(), String
     store.save(&data)
 }
 
+#[tauri::command]
+pub fn add_highlight(
+    store: State<'_, Store>,
+    book_id: String,
+    spine: u32,
+    start: u32,
+    end: u32,
+    text: String,
+    note: String,
+) -> Result<Highlight, String> {
+    if end <= start {
+        return Err("Nothing is selected".into());
+    }
+    let mut data = store.lock();
+    if !data.books.iter().any(|b| b.id == book_id) {
+        return Err("That book isn't in your library".into());
+    }
+    let mark = Highlight {
+        id: uuid::Uuid::new_v4().to_string(),
+        book_id,
+        spine,
+        start,
+        end,
+        text: text.chars().take(600).collect(),
+        note,
+        created: now(),
+    };
+    data.highlights.push(mark.clone());
+    store.save(&data)?;
+    Ok(mark)
+}
+
+#[tauri::command]
+pub fn set_highlight_note(store: State<'_, Store>, id: String, note: String) -> Result<(), String> {
+    let mut data = store.lock();
+    if let Some(h) = data.highlights.iter_mut().find(|h| h.id == id) {
+        h.note = note;
+    }
+    store.save(&data)
+}
+
+#[tauri::command]
+pub fn remove_highlight(store: State<'_, Store>, id: String) -> Result<(), String> {
+    let mut data = store.lock();
+    data.highlights.retain(|h| h.id != id);
+    store.save(&data)
+}
+
+/// Adds time spent reading to a day. The page names the day, so it is the reader's own local date.
+#[tauri::command]
+pub fn add_reading_time(store: State<'_, Store>, day: String, seconds: u64) -> Result<(), String> {
+    let valid = day.len() == 10 && day.bytes().enumerate().all(|(i, b)| if i == 4 || i == 7 { b == b'-' } else { b.is_ascii_digit() });
+    if !valid || seconds == 0 || seconds > 6 * 3600 {
+        return Ok(());
+    }
+    let mut data = store.lock();
+    *data.reading_days.entry(day).or_insert(0) += seconds;
+    store.save(&data)
+}
+
+/// Looks through a folder (and the folders inside it) for books that haven't been added yet.
+/// Only new or changed files are read, so scanning a big folder again is quick.
+#[tauri::command(async)]
+pub fn scan_folder(app: AppHandle, store: State<'_, Store>, path: String) -> Result<Vec<ImportResult>, String> {
+    let root = PathBuf::from(&path);
+    if !root.is_dir() {
+        return Err("That folder can't be found".into());
+    }
+    let mut found: Vec<(PathBuf, String)> = Vec::new();
+    let mut stack = vec![(root, 0u8)];
+    while let Some((dir, depth)) = stack.pop() {
+        let Ok(entries) = fs::read_dir(&dir) else { continue };
+        for entry in entries.flatten() {
+            let p = entry.path();
+            let Ok(meta) = entry.metadata() else { continue };
+            if meta.is_dir() {
+                if depth < 6 && !entry.file_name().to_string_lossy().starts_with('.') {
+                    stack.push((p, depth + 1));
+                }
+            } else if p
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(|e| matches!(e.to_ascii_lowercase().as_str(), "epub" | "cbz" | "cbr"))
+                .unwrap_or(false)
+            {
+                let modified = meta.modified().ok().and_then(|m| m.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs()).unwrap_or(0);
+                found.push((p.clone(), format!("{}|{}|{}", p.display(), meta.len(), modified)));
+            }
+            if found.len() >= 5000 {
+                break;
+            }
+        }
+    }
+
+    let mut results = Vec::new();
+    for (file, key) in found {
+        if store.lock().scanned.contains(&key) {
+            continue;
+        }
+        let source = file.to_string_lossy().into_owned();
+        let result = match import_one(&app, &store, &source) {
+            Ok((book, true)) => ImportResult { source, status: "duplicate", book: Some(book), error: None },
+            Ok((book, false)) => ImportResult { source, status: "imported", book: Some(book), error: None },
+            Err(error) => ImportResult { source, status: "error", book: None, error: Some(error) },
+        };
+        {
+            let mut data = store.lock();
+            data.scanned.insert(key);
+            store.save(&data)?;
+        }
+        if result.status != "duplicate" {
+            results.push(result);
+        }
+    }
+    Ok(results)
+}
+
 /// Everything about the reader's own state that's worth keeping, without the
 /// book files themselves. Books are matched again by their hash on restore.
 #[tauri::command]
@@ -317,9 +454,21 @@ pub fn export_backup(store: State<'_, Store>, settings: Value) -> String {
             }))
         })
         .collect();
+    let highlights: Vec<Value> = data
+        .highlights
+        .iter()
+        .filter_map(|h| {
+            let hash = data.books.iter().find(|b| b.id == h.book_id)?.hash.clone();
+            Some(json!({
+                "bookHash": hash, "spine": h.spine, "start": h.start, "end": h.end,
+                "text": h.text, "note": h.note, "created": h.created,
+            }))
+        })
+        .collect();
     serde_json::to_string_pretty(&json!({
         "app": "omnireader", "version": 1, "exportedAt": now(),
-        "books": books, "bookmarks": marks, "settings": settings,
+        "books": books, "bookmarks": marks, "highlights": highlights,
+        "readingDays": data.reading_days, "settings": settings,
     }))
     .unwrap_or_default()
 }
@@ -350,8 +499,27 @@ struct BackupMark {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BackupHighlight {
+    book_hash: String,
+    spine: u32,
+    start: u32,
+    end: u32,
+    #[serde(default)]
+    text: String,
+    #[serde(default)]
+    note: String,
+    created: u64,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct Backup {
     app: String,
+    #[serde(default)]
+    highlights: Vec<BackupHighlight>,
+    #[serde(default)]
+    reading_days: std::collections::BTreeMap<String, u64>,
     #[serde(default)]
     books: Vec<BackupBook>,
     #[serde(default)]
@@ -362,12 +530,12 @@ struct Backup {
 
 #[tauri::command]
 pub fn restore_backup(store: State<'_, Store>, json: String) -> Result<RestoreSummary, String> {
-    let backup: Backup = serde_json::from_str(&json).map_err(|_| "That isn't a OmniReader backup file".to_string())?;
+    let backup: Backup = serde_json::from_str(&json).map_err(|_| "That isn't an OmniReader backup file".to_string())?;
     if backup.app != "omnireader" {
-        return Err("That isn't a OmniReader backup file".into());
+        return Err("That isn't an OmniReader backup file".into());
     }
     let mut data = store.lock();
-    let (mut matched, mut unmatched, mut added_marks) = (0, 0, 0);
+    let (mut matched, mut unmatched, mut added_marks, mut added_highlights) = (0, 0, 0, 0);
 
     for saved in backup.books {
         match data.books.iter_mut().find(|b| b.hash == saved.hash) {
@@ -405,8 +573,41 @@ pub fn restore_backup(store: State<'_, Store>, json: String) -> Result<RestoreSu
             added_marks += 1;
         }
     }
+    for h in backup.highlights {
+        let Some(book_id) = data.books.iter().find(|b| b.hash == h.book_hash).map(|b| b.id.clone()) else {
+            continue;
+        };
+        let exists = data
+            .highlights
+            .iter()
+            .any(|x| x.book_id == book_id && x.spine == h.spine && x.start == h.start && x.end == h.end);
+        if !exists {
+            data.highlights.push(Highlight {
+                id: uuid::Uuid::new_v4().to_string(),
+                book_id,
+                spine: h.spine,
+                start: h.start,
+                end: h.end,
+                text: h.text,
+                note: h.note,
+                created: h.created,
+            });
+            added_highlights += 1;
+        }
+    }
+    // Days can't be told apart from a second device's, so keep whichever total is larger
+    for (day, secs) in backup.reading_days {
+        let entry = data.reading_days.entry(day).or_insert(0);
+        *entry = (*entry).max(secs);
+    }
     store.save(&data)?;
-    Ok(RestoreSummary { matched, unmatched, bookmarks: added_marks, settings: backup.settings })
+    Ok(RestoreSummary {
+        matched,
+        unmatched,
+        bookmarks: added_marks,
+        highlights: added_highlights,
+        settings: backup.settings,
+    })
 }
 
 /// Safe file name for a cover: no folders, no tricks.

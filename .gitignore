@@ -10,3 +10,4 @@ src-tauri/gen/android/buildSrc/.gradle
 src-tauri/gen/android/key.properties
 *.jks
 *.keystore
+src-tauri/gen/android/buildSrc/.kotlin

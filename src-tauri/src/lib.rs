@@ -2,6 +2,7 @@ mod archive;
 mod comic;
 mod commands;
 mod epub;
+mod rar;
 mod store;
 
 use std::borrow::Cow;
@@ -92,6 +93,12 @@ pub fn run() {
             commands::comic_pages,
             commands::add_bookmark,
             commands::remove_bookmark,
+            commands::add_highlight,
+            commands::set_highlight_note,
+            commands::remove_highlight,
+            commands::update_book_info,
+            commands::add_reading_time,
+            commands::scan_folder,
             commands::export_backup,
             commands::restore_backup,
         ])

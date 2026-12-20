@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, Bookmark as BookmarkIcon, List, Minus, Plus, Type, X } from "lucide-react";
+import { ArrowLeft, Bookmark as BookmarkIcon, Highlighter, List, Minus, Plus, Search, Type, X } from "lucide-react";
 import geistFont from "@fontsource-variable/geist/files/geist-latin-wght-normal.woff2?url";
 import newsreaderFont from "@fontsource-variable/newsreader/files/newsreader-latin-wght-normal.woff2?url";
 import {
@@ -10,15 +10,41 @@ import {
     type Book,
     type Bookmark,
     type EpubInfo,
+    type Highlight,
     type EpubPosition,
 } from "@/lib/api";
 import { READER_THEMES, resolveReaderTheme, updateSettings, useAppDark, useSettings, type ReaderTheme, type ReaderThemeChoice, type Settings } from "@/lib/settings";
+import {
+    chapterText,
+    findAll,
+    offsetsToRange,
+    rangeToOffsets,
+    type SearchHit,
+} from "@/lib/epubText";
+import { useReadingTime } from "@/lib/readingTime";
 import { IconButton } from "./ui";
 
 interface Target {
     frac?: number;
     end?: boolean;
     fragment?: string;
+    /** Characters of the chapter's text to bring into view (and flag, for a search result) */
+    range?: { start: number; end: number; hit?: boolean };
+}
+
+/** The part of the frame's Custom Highlight API this file uses */
+interface HighlightWindow {
+    CSS: { highlights: Map<string, unknown> };
+    Highlight: new (...ranges: Range[]) => unknown;
+}
+
+interface Pick {
+    start: number;
+    end: number;
+    text: string;
+    /** Where the toolbar goes, in the text area's own coordinates */
+    x: number;
+    y: number;
 }
 
 interface Pos {
@@ -62,6 +88,8 @@ table{max-width:100%}
 pre{white-space:pre-wrap}
 h1,h2,h3,h4,h5,h6{line-height:1.25;break-after:avoid}
 ::selection{background:${t.link}55}
+::highlight(omnireader-hl){background-color:${t.link}40;color:inherit}
+::highlight(omnireader-hit){background-color:${t.link}99;color:inherit}
 ::-webkit-scrollbar{width:8px;height:8px}
 ::-webkit-scrollbar-track,::-webkit-scrollbar-corner{background:transparent}
 ::-webkit-scrollbar-thumb{background:${t.muted}55;border-radius:9999px;border:2px solid transparent;background-clip:content-box}
@@ -122,16 +150,29 @@ export function EpubReader({ book, start, onClose }: { book: Book; start: unknow
     const [pages, setPages] = useState(1);
     const [chrome, setChrome] = useState(true);
     const [panel, setPanel] = useState<null | "toc" | "type">(null);
-    const [tab, setTab] = useState<"contents" | "bookmarks">("contents");
+    const [tab, setTab] = useState<"contents" | "search" | "saved">("contents");
     const [marks, setMarks] = useState<Bookmark[]>([]);
     const [note, setNote] = useState<string | null>(null);
+    const [highlights, setHighlights] = useState<Highlight[]>([]);
+    const [pick, setPick] = useState<Pick | null>(null);
+    const [editing, setEditing] = useState<{ id: string; x: number; y: number } | null>(null);
+    const [draft, setDraft] = useState("");
+    const [query, setQuery] = useState("");
+    const [hits, setHits] = useState<SearchHit[]>([]);
+    const [searched, setSearched] = useState<string | null>(null);
+    const [searching, setSearching] = useState<{ done: number; total: number } | null>(null);
+    const searchToken = useRef(0);
+    const hlRanges = useRef<{ id: string; range: Range }[]>([]);
+    const highlightsRef = useRef<Highlight[]>([]);
+    highlightsRef.current = highlights;
+    const touchActivity = useReadingTime();
 
     const frameRef = useRef<HTMLIFrameElement>(null);
     const hostRef = useRef<HTMLDivElement>(null);
     const xmlRef = useRef<Document | null>(null);
     const chapterUrl = useRef("");
     const loadToken = useRef(0);
-    const pending = useRef<Target>({ frac: initial?.frac ?? 0 });
+    const pending = useRef<Target>({ frac: initial?.frac ?? 0, range: initial?.range });
     const pos = useRef<Pos>({ spine, frac, page: 0, pages: 1, ready: false });
     const settingsRef = useRef(r);
     settingsRef.current = r;
@@ -142,6 +183,33 @@ export function EpubReader({ book, start, onClose }: { book: Book; start: unknow
     const saveTimer = useRef<number | undefined>(undefined);
     const dirty = useRef(false);
     const layoutTimer = useRef<number | undefined>(undefined);
+
+    // ---- marks painted on the text ---------------------------------------------------
+    /** Paints this chapter's highlights using the frame's own highlight registry (the text itself isn't touched) */
+    const paintHighlights = useCallback(() => {
+        const win = frameRef.current?.contentWindow as unknown as HighlightWindow | null | undefined;
+        const body = frameRef.current?.contentDocument?.body;
+        if (!win?.CSS?.highlights || !win.Highlight || !body) return;
+        const ranges: { id: string; range: Range }[] = [];
+        for (const h of highlightsRef.current) {
+            if (h.spine !== pos.current.spine) continue;
+            const range = offsetsToRange(body, h.start, h.end);
+            if (range) ranges.push({ id: h.id, range });
+        }
+        hlRanges.current = ranges;
+        if (ranges.length) win.CSS.highlights.set("omnireader-hl", new win.Highlight(...ranges.map((r) => r.range)));
+        else win.CSS.highlights.delete("omnireader-hl");
+    }, []);
+
+    const paintHit = useCallback((range: Range) => {
+        const win = frameRef.current?.contentWindow as unknown as HighlightWindow | null | undefined;
+        if (win?.CSS?.highlights && win.Highlight) win.CSS.highlights.set("omnireader-hit", new win.Highlight(range));
+    }, []);
+
+    const clearHit = useCallback(() => {
+        const win = frameRef.current?.contentWindow as unknown as HighlightWindow | null | undefined;
+        win?.CSS?.highlights?.delete("omnireader-hit");
+    }, []);
 
     // ---- loading the book ----------------------------------------------------------
     useEffect(() => {
@@ -154,7 +222,11 @@ export function EpubReader({ book, start, onClose }: { book: Book; start: unknow
             })
             .catch((e) => !dead && setError(errorMessage(e)));
         api.library()
-            .then((l) => !dead && setMarks(l.bookmarks.filter((m) => m.bookId === book.id)))
+            .then((l) => {
+                if (dead) return;
+                setMarks(l.bookmarks.filter((m) => m.bookId === book.id));
+                setHighlights(l.highlights.filter((h) => h.bookId === book.id));
+            })
             .catch(() => {});
         return () => {
             dead = true;
@@ -237,7 +309,10 @@ export function EpubReader({ book, start, onClose }: { book: Book; start: unknow
             const want = target?.frac ?? p.frac;
             style.textContent = buildCss(s, themeRef.current, w, h);
             const root = doc.documentElement;
-            const anchor = target?.fragment ? findFragment(doc, target.fragment) : null;
+            const marked = target?.range ? offsetsToRange(doc.body, target.range.start, target.range.end) : null;
+            const anchor: { getBoundingClientRect(): DOMRect } | null = target?.fragment
+                ? findFragment(doc, target.fragment)
+                : marked;
 
             if (s.mode === "paged") {
                 // The last page's right-hand margin isn't part of the text, so without help the browser
@@ -266,6 +341,8 @@ export function EpubReader({ book, start, onClose }: { book: Book; start: unknow
                 p.frac = max > 0 ? Math.min(1, root.scrollTop / max) : 0;
             }
             p.ready = true;
+            paintHighlights();
+            if (marked && target?.range?.hit) paintHit(marked);
             setFrac(p.frac);
             setPages(p.pages);
             doc.body.style.visibility = "visible";
@@ -302,6 +379,9 @@ export function EpubReader({ book, start, onClose }: { book: Book; start: unknow
             const doc = el?.contentDocument;
             if (!el || !win || !doc || !pos.current.ready) return;
             const p = pos.current;
+            clearHit();
+            setPick(null);
+            setEditing(null);
             if (settingsRef.current.mode === "paged") {
                 const next = p.page + dir;
                 if (next >= 0 && next < p.pages) {
@@ -319,7 +399,7 @@ export function EpubReader({ book, start, onClose }: { book: Book; start: unknow
                 else root.scrollBy({ top: dir * root.clientHeight * 0.9, behavior: "smooth" });
             }
         },
-        [goChapter, scheduleSave],
+        [goChapter, scheduleSave, clearHit],
     );
 
     const openLink = useCallback(
@@ -348,6 +428,16 @@ export function EpubReader({ book, start, onClose }: { book: Book; start: unknow
     const keyHandler = useRef<(e: KeyboardEvent) => void>(() => {});
     keyHandler.current = (e) => {
         if (e.ctrlKey || e.metaKey || e.altKey) return;
+        // Typing in the note box or the search box must not turn pages
+        const typing = (e.target as HTMLElement | null)?.closest?.("input, textarea, select, [contenteditable='true']");
+        if (typing) {
+            if (e.key === "Escape") {
+                (typing as HTMLElement).blur();
+                if (panel) setPanel(null);
+                else setEditing(null);
+            }
+            return;
+        }
         switch (e.key) {
             case "ArrowRight":
             case "ArrowDown":
@@ -379,8 +469,39 @@ export function EpubReader({ book, start, onClose }: { book: Book; start: unknow
     }, []);
 
     // ---- filling the frame once it has loaded ---------------------------------------
-    const handlersRef = useRef({ turn, goChapter, openLink, scheduleSave, scheduleLayout });
-    handlersRef.current = { turn, goChapter, openLink, scheduleSave, scheduleLayout };
+    /** The highlight under a click, if any */
+    const hitHighlight = (x: number, y: number): { id: string; rect: DOMRect } | null => {
+        for (const { id, range } of hlRanges.current) {
+            for (const r of Array.from(range.getClientRects())) {
+                if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) return { id, rect: range.getBoundingClientRect() };
+            }
+        }
+        return null;
+    };
+
+    /** Reads the current selection into the toolbar that offers to highlight it */
+    const readSelection = () => {
+        const el = frameRef.current;
+        const doc = el?.contentDocument;
+        const sel = el?.contentWindow?.getSelection();
+        if (!el || !doc || !sel || sel.isCollapsed || sel.rangeCount === 0) {
+            setPick(null);
+            return;
+        }
+        const range = sel.getRangeAt(0);
+        const text = sel.toString().trim();
+        if (!text) {
+            setPick(null);
+            return;
+        }
+        const { start, end } = rangeToOffsets(doc.body, range);
+        const rect = range.getBoundingClientRect();
+        setEditing(null);
+        setPick({ start, end, text, x: rect.left + rect.width / 2, y: rect.top < 64 ? rect.bottom + 10 : rect.top - 52 });
+    };
+
+    const handlersRef = useRef({ turn, goChapter, openLink, scheduleSave, scheduleLayout, hitHighlight, readSelection });
+    handlersRef.current = { turn, goChapter, openLink, scheduleSave, scheduleLayout, hitHighlight, readSelection };
 
     const onFrameLoad = useCallback(async () => {
         const el = frameRef.current;
@@ -424,7 +545,15 @@ export function EpubReader({ book, start, onClose }: { book: Book; start: unknow
         doc.head.appendChild(style);
 
         // Input inside the frame
-        doc.addEventListener("keydown", (e) => keyHandler.current(e));
+        doc.addEventListener("keydown", (e) => {
+            touchActivity();
+            keyHandler.current(e);
+        });
+        let selectionTimer: number | undefined;
+        doc.addEventListener("selectionchange", () => {
+            window.clearTimeout(selectionTimer);
+            selectionTimer = window.setTimeout(() => handlersRef.current.readSelection(), 250);
+        });
         doc.addEventListener("click", (e) => {
             const target = e.target as Element;
             const navBtn = target.closest?.("[data-nav]") as HTMLElement | null;
@@ -439,7 +568,17 @@ export function EpubReader({ book, start, onClose }: { book: Book; start: unknow
                 handlersRef.current.openLink(link.getAttribute("href") ?? link.getAttribute("xlink:href") ?? "");
                 return;
             }
+            touchActivity();
             if (win.getSelection()?.toString()) return;
+            const hit = handlersRef.current.hitHighlight(e.clientX, e.clientY);
+            if (hit) {
+                const saved = highlightsRef.current.find((h) => h.id === hit.id);
+                setPick(null);
+                setDraft(saved?.note ?? "");
+                setEditing({ id: hit.id, x: hit.rect.left + hit.rect.width / 2, y: hit.rect.top < 64 ? hit.rect.bottom + 10 : hit.rect.top - 52 });
+                return;
+            }
+            setEditing(null);
             const x = e.clientX / win.innerWidth;
             if (settingsRef.current.mode === "paged" && x < 0.28) handlersRef.current.turn(-1);
             else if (settingsRef.current.mode === "paged" && x > 0.72) handlersRef.current.turn(1);
@@ -460,6 +599,7 @@ export function EpubReader({ book, start, onClose }: { book: Book; start: unknow
         doc.addEventListener(
             "wheel",
             (e) => {
+                touchActivity();
                 if (settingsRef.current.mode !== "paged") return;
                 e.preventDefault();
                 const now = Date.now();
@@ -491,7 +631,12 @@ export function EpubReader({ book, start, onClose }: { book: Book; start: unknow
         pending.current = { frac: pos.current.frac };
         win.focus();
         scheduleSave();
-    }, [layout, scheduleSave]);
+    }, [layout, scheduleSave, touchActivity]);
+
+    // Highlights added, changed or removed
+    useEffect(() => {
+        if (pos.current.ready) paintHighlights();
+    }, [highlights, paintHighlights]);
 
     // Re-flow when the settings change or the window is resized
     useEffect(() => {
@@ -567,6 +712,79 @@ export function EpubReader({ book, start, onClose }: { book: Book; start: unknow
         goChapter(p.spine ?? 0, { frac: p.frac ?? 0 });
     };
 
+    /** The contents entry a chapter falls under, for naming a result */
+    const labelFor = (index: number) => {
+        let found = -1;
+        tocSpine.forEach((sp, i) => {
+            if (sp >= 0 && sp <= index) found = i;
+        });
+        return info && found >= 0 ? info.toc[found].label : `Section ${index + 1}`;
+    };
+
+    const runSearch = async (raw: string) => {
+        const q = raw.trim();
+        if (q.length < 2 || !info) return;
+        const token = ++searchToken.current;
+        setHits([]);
+        setSearched(q);
+        let all: SearchHit[] = [];
+        for (let i = 0; i < info.spine.length; i++) {
+            if (token !== searchToken.current) return;
+            setSearching({ done: i, total: info.spine.length });
+            try {
+                const text = await chapterText(book.id, info.spine[i], parseChapter);
+                all = all.concat(findAll(text, q, i));
+            } catch {
+                // A chapter that won't load just has no results
+            }
+            if (i % 3 === 2) setHits(all);
+            if (all.length >= 300) break;
+        }
+        if (token !== searchToken.current) return;
+        setHits(all);
+        setSearching(null);
+    };
+
+    const jumpHit = (h: SearchHit) => {
+        setPanel(null);
+        goChapter(h.spine, { range: { start: h.start, end: h.end, hit: true } });
+    };
+
+    const addHighlight = async (p: Pick, withNote: boolean) => {
+        try {
+            const h = await api.addHighlight(book.id, pos.current.spine, p.start, p.end, p.text, "");
+            setHighlights((x) => [...x, h]);
+            frameRef.current?.contentWindow?.getSelection()?.removeAllRanges();
+            setPick(null);
+            if (withNote) {
+                setDraft("");
+                setEditing({ id: h.id, x: p.x, y: p.y });
+            }
+        } catch (e) {
+            flash(errorMessage(e));
+        }
+    };
+
+    const saveNote = async () => {
+        if (!editing) return;
+        const id = editing.id;
+        const note = draft.trim();
+        await api.setHighlightNote(id, note).catch(() => {});
+        setHighlights((x) => x.map((h) => (h.id === id ? { ...h, note } : h)));
+        setEditing(null);
+    };
+
+    const removeHighlight = async (id: string) => {
+        await api.removeHighlight(id).catch(() => {});
+        setHighlights((x) => x.filter((h) => h.id !== id));
+        setEditing(null);
+    };
+
+    const jumpHighlight = (h: Highlight) => {
+        setPanel(null);
+        goChapter(h.spine, { range: { start: h.start, end: h.end } });
+    };
+
     const fg = { color: theme.fg };
     const muted = { color: theme.muted };
 
@@ -585,6 +803,16 @@ export function EpubReader({ book, start, onClose }: { book: Book; start: unknow
                         <div className="min-w-0 flex-1 truncate px-2 text-center text-[13px]" style={muted}>
                             {book.title}
                         </div>
+                        <IconButton
+                            neutral
+                            label="Search in book"
+                            onClick={() => {
+                                setTab("search");
+                                setPanel("toc");
+                            }}
+                        >
+                            <Search size={18} style={fg} />
+                        </IconButton>
                         <IconButton neutral label="Contents and bookmarks" onClick={() => setPanel(panel === "toc" ? null : "toc")} active={panel === "toc"}>
                             <List size={18} style={fg} />
                         </IconButton>
@@ -631,6 +859,59 @@ export function EpubReader({ book, start, onClose }: { book: Book; start: unknow
                         style={{ background: theme.bg }}
                     />
                 ) : null}
+                {pick ? (
+                    <div
+                        className="absolute z-10 flex gap-1 rounded-xl p-1 shadow-lg"
+                        style={{
+                            left: Math.max(8, Math.min(pick.x - 80, (hostRef.current?.clientWidth ?? 600) - 176)),
+                            top: Math.max(4, pick.y),
+                            background: theme.fg,
+                            color: theme.bg,
+                        }}
+                    >
+                        <button type="button" onClick={() => addHighlight(pick, false)} className="flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[13px]">
+                            <Highlighter size={14} />
+                            Highlight
+                        </button>
+                        <button type="button" onClick={() => addHighlight(pick, true)} className="rounded-lg px-3 py-1.5 text-[13px]">
+                            Note
+                        </button>
+                    </div>
+                ) : null}
+                {editing ? (
+                    <div
+                        className="absolute z-10 w-64 rounded-xl p-3 shadow-lg"
+                        style={{
+                            left: Math.max(8, Math.min(editing.x - 128, (hostRef.current?.clientWidth ?? 600) - 264)),
+                            top: Math.max(4, Math.min(editing.y, (hostRef.current?.clientHeight ?? 500) - 170)),
+                            background: theme.bg,
+                            border: `1px solid ${theme.muted}66`,
+                        }}
+                    >
+                        <textarea
+                            value={draft}
+                            onChange={(e) => setDraft(e.target.value)}
+                            rows={3}
+                            placeholder="Add a note"
+                            aria-label="Note for this highlight"
+                            className="w-full resize-none rounded-lg bg-transparent p-2 text-[13px] outline-none"
+                            style={{ border: `1px solid ${theme.muted}55`, color: theme.fg }}
+                        />
+                        <div className="mt-2 flex items-center justify-between text-[13px]">
+                            <button type="button" onClick={() => removeHighlight(editing.id)} style={muted}>
+                                Remove
+                            </button>
+                            <div className="flex gap-3">
+                                <button type="button" onClick={() => setEditing(null)} style={muted}>
+                                    Close
+                                </button>
+                                <button type="button" onClick={saveNote} style={{ color: theme.link }}>
+                                    Save
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                ) : null}
                 {note ? (
                     <div
                         role="status"
@@ -670,13 +951,13 @@ export function EpubReader({ book, start, onClose }: { book: Book; start: unknow
 
             {/* Contents and bookmarks */}
             {panel === "toc" ? (
-                <div className="absolute inset-0 z-20 flex" role="dialog" aria-label="Contents and bookmarks">
+                <div className="absolute inset-0 z-20 flex" role="dialog" aria-label="Contents, search and saved">
                     <div
                         className="flex h-full w-[min(360px,90vw)] flex-col"
                         style={{ background: theme.bg, borderRight: `1px solid ${theme.muted}44` }}
                     >
                         <div className="flex items-center gap-1 px-3 py-2" style={{ borderBottom: `1px solid ${theme.muted}33` }}>
-                            {(["contents", "bookmarks"] as const).map((t) => (
+                            {(["contents", "search", "saved"] as const).map((t) => (
                                 <button
                                     key={t}
                                     type="button"
@@ -708,31 +989,109 @@ export function EpubReader({ book, start, onClose }: { book: Book; start: unknow
                                         {t.label}
                                     </button>
                                 ))
-                            ) : marks.length === 0 ? (
+                            ) : tab === "search" ? (
+                                <div>
+                                    <form
+                                        onSubmit={(e) => {
+                                            e.preventDefault();
+                                            runSearch(query);
+                                        }}
+                                        className="flex gap-2 p-3"
+                                    >
+                                        <input
+                                            value={query}
+                                            onChange={(e) => setQuery(e.target.value)}
+                                            placeholder="Search this book"
+                                            aria-label="Search this book"
+                                            autoFocus
+                                            className="min-w-0 flex-1 rounded-lg bg-transparent px-3 py-2 text-[13px] outline-none"
+                                            style={{ border: `1px solid ${theme.muted}55`, color: theme.fg }}
+                                        />
+                                        <button type="submit" className="rounded-lg px-3 text-[13px]" style={{ border: `1px solid ${theme.muted}55` }}>
+                                            Search
+                                        </button>
+                                    </form>
+                                    {searching ? (
+                                        <p className="px-4 pb-2 text-xs" style={muted}>
+                                            Searching… {searching.done} of {searching.total} chapters
+                                        </p>
+                                    ) : searched !== null ? (
+                                        <p className="px-4 pb-2 text-xs" style={muted}>
+                                            {hits.length === 0
+                                                ? `Nothing found for “${searched}”.`
+                                                : `${hits.length}${hits.length >= 300 ? "+" : ""} ${hits.length === 1 ? "result" : "results"} for “${searched}”`}
+                                        </p>
+                                    ) : null}
+                                    {hits.map((h, i) => (
+                                        <button
+                                            key={`${h.spine}-${h.start}-${i}`}
+                                            type="button"
+                                            onClick={() => jumpHit(h)}
+                                            className="block w-full px-4 py-2 text-left text-[13px]"
+                                        >
+                                            <span className="block truncate text-xs" style={muted}>
+                                                {labelFor(h.spine)}
+                                            </span>
+                                            <span className="line-clamp-2">
+                                                {h.before}
+                                                <mark className="rounded-sm px-0.5" style={{ background: `${theme.link}55`, color: "inherit" }}>
+                                                    {h.match}
+                                                </mark>
+                                                {h.after}
+                                            </span>
+                                        </button>
+                                    ))}
+                                </div>
+                            ) : marks.length === 0 && highlights.length === 0 ? (
                                 <p className="px-4 py-6 text-[13px]" style={muted}>
-                                    No bookmarks in this book yet. Use the bookmark button in the toolbar.
+                                    Nothing saved in this book yet. Use the bookmark button, or select some text to highlight it.
                                 </p>
                             ) : (
-                                marks.map((m) => (
-                                    <div key={m.id} className="flex items-center">
-                                        <button
-                                            type="button"
-                                            onClick={() => jumpMark(m)}
-                                            className="min-w-0 flex-1 truncate px-4 py-2 text-left text-[13px]"
-                                        >
-                                            {m.label}
-                                        </button>
-                                        <IconButton
-                                            label="Remove bookmark"
-                                            onClick={async () => {
-                                                await api.removeBookmark(m.id);
-                                                setMarks((x) => x.filter((y) => y.id !== m.id));
-                                            }}
-                                        >
-                                            <X size={14} style={muted} />
-                                        </IconButton>
-                                    </div>
-                                ))
+                                <div>
+                                    {marks.map((m) => (
+                                        <div key={m.id} className="flex items-center">
+                                            <button
+                                                type="button"
+                                                onClick={() => jumpMark(m)}
+                                                className="flex min-w-0 flex-1 items-center gap-2 px-4 py-2 text-left text-[13px]"
+                                            >
+                                                <BookmarkIcon size={13} style={muted} className="shrink-0" />
+                                                <span className="truncate">{m.label}</span>
+                                            </button>
+                                            <IconButton
+                                                neutral
+                                                label="Remove bookmark"
+                                                onClick={async () => {
+                                                    await api.removeBookmark(m.id);
+                                                    setMarks((x) => x.filter((y) => y.id !== m.id));
+                                                }}
+                                            >
+                                                <X size={14} style={muted} />
+                                            </IconButton>
+                                        </div>
+                                    ))}
+                                    {[...highlights]
+                                        .sort((a, b) => a.spine - b.spine || a.start - b.start)
+                                        .map((h) => (
+                                            <div key={h.id} className="flex items-start">
+                                                <button type="button" onClick={() => jumpHighlight(h)} className="min-w-0 flex-1 px-4 py-2 text-left text-[13px]">
+                                                    <span className="flex items-center gap-1.5 truncate text-xs" style={muted}>
+                                                        <Highlighter size={12} className="shrink-0" />
+                                                        {labelFor(h.spine)}
+                                                    </span>
+                                                    <span className="line-clamp-3">{h.text}</span>
+                                                    {h.note ? (
+                                                        <span className="mt-1 block text-xs italic" style={muted}>
+                                                            {h.note}
+                                                        </span>
+                                                    ) : null}
+                                                </button>
+                                                <IconButton neutral label="Remove highlight" onClick={() => removeHighlight(h.id)}>
+                                                    <X size={14} style={muted} />
+                                                </IconButton>
+                                            </div>
+                                        ))}
+                                </div>
                             )}
                         </div>
                     </div>

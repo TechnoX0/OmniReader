@@ -1,24 +1,26 @@
 import { useCallback, useEffect, useState } from "react";
-import { Bookmark, BookOpen, Settings as SettingsIcon } from "lucide-react";
+import { BarChart3, Bookmark, BookOpen, Settings as SettingsIcon } from "lucide-react";
 import { api, type Book, type Library as LibraryData } from "@/lib/api";
 import { Bookmarks } from "./components/Bookmarks";
 import { ComicReader } from "./components/ComicReader";
 import { EpubReader } from "./components/EpubReader";
 import { Library } from "./components/Library";
 import { Settings } from "./components/Settings";
+import { Stats } from "./components/Stats";
 import { UpdateRunner } from "./components/UpdateRunner";
 
-type Tab = "library" | "bookmarks" | "settings";
+type Tab = "library" | "bookmarks" | "stats" | "settings";
 type Screen = { name: Tab } | { name: "reader"; book: Book; start: unknown | null };
 
 const TABS: { id: Tab; label: string; icon: typeof BookOpen }[] = [
     { id: "library", label: "Library", icon: BookOpen },
     { id: "bookmarks", label: "Saved", icon: Bookmark },
+    { id: "stats", label: "Stats", icon: BarChart3 },
     { id: "settings", label: "Settings", icon: SettingsIcon },
 ];
 
 export default function App() {
-    const [data, setData] = useState<LibraryData>({ books: [], bookmarks: [] });
+    const [data, setData] = useState<LibraryData>({ books: [], bookmarks: [], highlights: [], readingDays: {} });
     const [loaded, setLoaded] = useState(false);
     const [screen, setScreen] = useState<Screen>({ name: "library" });
     const [tab, setTab] = useState<Tab>("library");
@@ -85,9 +87,12 @@ export default function App() {
                     <Bookmarks
                         books={data.books}
                         bookmarks={data.bookmarks}
+                        highlights={data.highlights}
                         onOpen={(b, position) => openBook(b, position)}
                         onChanged={refresh}
                     />
+                ) : screen.name === "stats" ? (
+                    <Stats data={data} />
                 ) : (
                     <Settings onChanged={refresh} />
                 )}

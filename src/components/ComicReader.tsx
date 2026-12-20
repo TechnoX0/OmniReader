@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowLeft, ArrowLeftRight, Maximize2, MoveHorizontal, ZoomIn, ZoomOut } from "lucide-react";
+import { ArrowLeft, ArrowLeftRight, BookOpen, GalleryVertical, Maximize2, MoveHorizontal, RectangleVertical, ZoomIn, ZoomOut } from "lucide-react";
 import { api, bookUrl, errorMessage, type Book, type ComicPosition } from "@/lib/api";
 import { updateSettings, useSettings } from "@/lib/settings";
+import { useReadingTime } from "@/lib/readingTime";
+import { useVolumeKeys } from "@/lib/volume";
 import { IconButton } from "./ui";
 
 const MAX_ZOOM = 5;
@@ -10,6 +12,7 @@ const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n
 export function ComicReader({ book, start, onClose }: { book: Book; start: unknown | null; onClose: () => void }) {
     const { comic } = useSettings();
     const fit = comic.fit;
+    const mode = comic.mode;
     const initial = (start ?? book.position) as Partial<ComicPosition> | null;
 
     const [pages, setPages] = useState<string[] | null>(null);
@@ -20,7 +23,9 @@ export function ComicReader({ book, start, onClose }: { book: Book; start: unkno
     const [chrome, setChrome] = useState(true);
     const [natural, setNatural] = useState<{ w: number; h: number } | null>(null);
     const [box, setBox] = useState({ w: 0, h: 0 });
-    const [broken, setBroken] = useState(false);
+    const [broken, setBroken] = useState<Set<number>>(new Set());
+    /** width / height of each page once it has loaded, so the strip keeps its length steady */
+    const [ratios, setRatios] = useState<Record<number, number>>({});
 
     const scroller = useRef<HTMLDivElement>(null);
     const saveTimer = useRef<number | undefined>(undefined);
@@ -29,6 +34,9 @@ export function ComicReader({ book, start, onClose }: { book: Book; start: unkno
     latest.current = { page, total: pages?.length ?? 0 };
     const drag = useRef<{ x: number; y: number; left: number; top: number; moved: boolean } | null>(null);
     const touch = useRef<{ x: number; y: number; pinch: number | null; zoom: number } | null>(null);
+    const slots = useRef<(HTMLDivElement | null)[]>([]);
+    const raf = useRef(0);
+    const scrolledTo = useRef(false);
 
     useEffect(() => {
         let dead = false;
@@ -79,20 +87,25 @@ export function ComicReader({ book, start, onClose }: { book: Book; start: unkno
 
     // ---- the page on screen --------------------------------------------------------
     useEffect(() => {
+        if (mode === "scroll") return;
         setZoom(1);
         setNatural(null);
-        setBroken(false);
+        setBroken(new Set());
         scroller.current?.scrollTo(0, 0);
-    }, [page]);
+    }, [page, mode]);
+
+    useReadingTime();
+    const strip = mode === "scroll";
+    const cols = mode === "spread" && box.w > box.h * 1.05 ? 2 : 1;
 
     // Fetch the next pages ahead of time so turning is instant
     useEffect(() => {
-        if (!pages) return;
-        [1, 2, -1].forEach((d) => {
+        if (!pages || strip) return;
+        [cols, cols + 1, cols + 2, -1, -2].forEach((d) => {
             const name = pages[page + d];
             if (name) new Image().src = bookUrl(book.id, name);
         });
-    }, [page, pages, book.id]);
+    }, [page, pages, book.id, cols, strip]);
 
     useEffect(() => {
         const el = scroller.current;
@@ -104,12 +117,78 @@ export function ComicReader({ book, start, onClose }: { book: Book; start: unkno
     }, [pages]);
 
     const total = pages?.length ?? 0;
+    const last = Math.max(0, total - 1);
+
+    /** The page a pair starts on: the cover stands alone, then (1, 2), (3, 4) and so on */
+    const pairStart = useCallback((p: number) => (cols === 2 && p > 0 ? (p % 2 === 0 ? p - 1 : p) : p), [cols]);
+    useEffect(() => setPage((p) => pairStart(p)), [pairStart]);
+
+    const scrollToPage = useCallback((i: number) => {
+        const slot = slots.current[clamp(i, 0, Math.max(0, latest.current.total - 1))];
+        slot?.scrollIntoView({ block: "start" });
+    }, []);
+
+    /** Moves one page (or one pair) forward or back */
     const go = useCallback(
-        (delta: number) => setPage((p) => clamp(p + delta, 0, Math.max(0, (latest.current.total || 1) - 1))),
-        [],
+        (dir: 1 | -1) => {
+            const max = Math.max(0, latest.current.total - 1);
+            if (strip) {
+                const el = scroller.current;
+                if (el) el.scrollBy({ top: dir * el.clientHeight * 0.85, behavior: "smooth" });
+                return;
+            }
+            setPage((p) => {
+                if (cols === 2) return dir > 0 ? (p === 0 ? Math.min(1, max) : Math.min(p + 2, pairStart(max))) : p <= 1 ? 0 : p - 2;
+                return clamp(p + dir, 0, max);
+            });
+        },
+        [cols, pairStart, strip],
     );
     /** Moves toward the screen's right or left edge, whichever way the comic reads */
-    const goVisual = useCallback((dir: 1 | -1) => go(rtl ? -dir : dir), [go, rtl]);
+    const goVisual = useCallback((dir: 1 | -1) => go(rtl && !strip ? (-dir as 1 | -1) : dir), [go, rtl, strip]);
+
+    /** The slider and the Home and End keys: jump to a page */
+    const jump = useCallback(
+        (i: number) => {
+            if (strip) {
+                setPage(i);
+                scrollToPage(i);
+            } else setPage(pairStart(i));
+        },
+        [strip, scrollToPage, pairStart],
+    );
+
+    // Phones: the volume buttons turn pages (up goes back, down goes forward)
+    useVolumeKeys((d) => go(d === "up" ? -1 : 1));
+
+    // In the strip, the page you are on is whichever one is at the top of the screen
+    const onStripScroll = () => {
+        if (!strip || raf.current) return;
+        raf.current = requestAnimationFrame(() => {
+            raf.current = 0;
+            const el = scroller.current;
+            if (!el) return;
+            const line = el.getBoundingClientRect().top + el.clientHeight * 0.3;
+            let current = 0;
+            for (let i = 0; i < slots.current.length; i++) {
+                const slot = slots.current[i];
+                if (slot && slot.getBoundingClientRect().top <= line) current = i;
+                else if (slot) break;
+            }
+            setPage(current);
+        });
+    };
+
+    // Opening in the strip lands on the page you left
+    useEffect(() => {
+        if (!strip) {
+            scrolledTo.current = false;
+            return;
+        }
+        if (!pages || !box.w || scrolledTo.current) return;
+        scrolledTo.current = true;
+        requestAnimationFrame(() => scrollToPage(latest.current.page));
+    }, [strip, pages, box.w, scrollToPage]);
 
     const keyRef = useRef<(e: KeyboardEvent) => void>(() => {});
     keyRef.current = (e) => {
@@ -117,11 +196,20 @@ export function ComicReader({ book, start, onClose }: { book: Book; start: unkno
         switch (e.key) {
             case "ArrowRight":
                 e.preventDefault();
-                goVisual(1);
+                if (strip) go(1);
+                else goVisual(1);
                 break;
             case "ArrowLeft":
                 e.preventDefault();
-                goVisual(-1);
+                if (strip) go(-1);
+                else goVisual(-1);
+                break;
+            case "ArrowDown":
+            case "ArrowUp":
+                if (strip) {
+                    e.preventDefault();
+                    scroller.current?.scrollBy({ top: e.key === "ArrowDown" ? 90 : -90 });
+                }
                 break;
             case " ":
             case "PageDown":
@@ -134,10 +222,10 @@ export function ComicReader({ book, start, onClose }: { book: Book; start: unkno
                 go(-1);
                 break;
             case "Home":
-                setPage(0);
+                jump(0);
                 break;
             case "End":
-                setPage(Math.max(0, total - 1));
+                jump(last);
                 break;
             case "+":
             case "=":
@@ -212,7 +300,7 @@ export function ComicReader({ book, start, onClose }: { book: Book; start: unkno
     const onTouchEnd = (e: React.TouchEvent) => {
         const t = touch.current;
         touch.current = null;
-        if (!t || t.pinch !== null || zoom > 1.05) return;
+        if (!t || t.pinch !== null || zoom > 1.05 || strip) return;
         const dx = e.changedTouches[0].clientX - t.x;
         const dy = e.changedTouches[0].clientY - t.y;
         // A quick sideways swipe turns the page: swiping left moves toward the right edge
@@ -231,6 +319,14 @@ export function ComicReader({ book, start, onClose }: { book: Book; start: unkno
         const base = fit === "width" ? box.w : Math.min(box.w, (box.h * natural.w) / natural.h);
         width = base * zoom;
     }
+    /** In a spread each page gets half the window (or the whole height, fitting the page) */
+    const spreadStyle: React.CSSProperties =
+        fit === "width" ? { width: `${(box.w / 2) * zoom}px`, height: "auto" } : { height: `${box.h * zoom}px`, width: "auto" };
+    const shown = cols === 2 ? (page > 0 && page + 1 < total ? [page, page + 1] : [page]) : [page];
+    const pageLabel = !strip && shown.length === 2 ? `${page + 1}–${page + 2}` : `${page + 1}`;
+    const modeLabel = mode === "page" ? "One page at a time" : mode === "spread" ? "Two pages side by side" : "Vertical scroll";
+    const nextMode = { page: "spread", spread: "scroll", scroll: "page" } as const;
+    const markBroken = (i: number) => setBroken((b) => new Set(b).add(i));
 
     const barClass = `absolute inset-x-0 z-10 flex items-center gap-1 bg-black/80 px-2 text-white transition-opacity duration-150 ${
         chrome ? "opacity-100" : "pointer-events-none opacity-0"
@@ -263,11 +359,65 @@ export function ComicReader({ book, start, onClose }: { book: Book; start: unkno
                         onTouchStart={onTouchStart}
                         onTouchMove={onTouchMove}
                         onTouchEnd={onTouchEnd}
+                        onScroll={onStripScroll}
                         className="scroll-on-dark flex size-full overflow-auto outline-none"
                         style={{ touchAction: "pan-x pan-y", cursor: zoom > 1 ? "grab" : "default" }}
                     >
-                        {pages && pages[page] ? (
-                            broken ? (
+                        {pages && strip ? (
+                            <div className="mx-auto flex shrink-0 flex-col" style={{ width: box.w ? `${box.w * zoom}px` : "100%" }}>
+                                {pages.map((name, i) => (
+                                    <div
+                                        key={name}
+                                        ref={(el) => {
+                                            slots.current[i] = el;
+                                        }}
+                                        style={{ aspectRatio: ratios[i] ? String(ratios[i]) : "2 / 3" }}
+                                        className="w-full"
+                                    >
+                                        {broken.has(i) ? (
+                                            <p className="pt-8 text-center text-[13px] text-white/60">Page {i + 1} couldn't be loaded</p>
+                                        ) : (
+                                            <img
+                                                src={bookUrl(book.id, name)}
+                                                alt={`Page ${i + 1} of ${total}`}
+                                                loading="lazy"
+                                                draggable={false}
+                                                onLoad={(e) => {
+                                                    const { naturalWidth: w, naturalHeight: h } = e.currentTarget;
+                                                    if (w && h) setRatios((r) => (r[i] ? r : { ...r, [i]: w / h }));
+                                                }}
+                                                onError={() => markBroken(i)}
+                                                className="block w-full"
+                                            />
+                                        )}
+                                    </div>
+                                ))}
+                            </div>
+                        ) : pages && pages[page] ? (
+                            cols === 2 ? (
+                                <div
+                                    className={`m-auto flex shrink-0 items-center ${rtl ? "flex-row-reverse" : ""}`}
+                                    style={{ visibility: box.w ? "visible" : "hidden" }}
+                                >
+                                    {shown.map((i) =>
+                                        broken.has(i) ? (
+                                            <p key={i} className="px-8 text-[13px] text-white/60">
+                                                Page {i + 1} couldn't be loaded
+                                            </p>
+                                        ) : (
+                                            <img
+                                                key={i}
+                                                src={bookUrl(book.id, pages[i])}
+                                                alt={`Page ${i + 1} of ${total}`}
+                                                draggable={false}
+                                                onError={() => markBroken(i)}
+                                                className="block max-w-none shrink-0"
+                                                style={spreadStyle}
+                                            />
+                                        ),
+                                    )}
+                                </div>
+                            ) : broken.has(page) ? (
                                 <p className="m-auto text-[13px] text-white/60">This page couldn't be loaded</p>
                             ) : (
                                 <img
@@ -278,7 +428,7 @@ export function ComicReader({ book, start, onClose }: { book: Book; start: unkno
                                     onLoad={(e) =>
                                         setNatural({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })
                                     }
-                                    onError={() => setBroken(true)}
+                                    onError={() => markBroken(page)}
                                     className="m-auto block max-w-none shrink-0"
                                     style={{ width: width ? `${width}px` : undefined, height: "auto", visibility: width ? "visible" : "hidden" }}
                                 />
@@ -292,14 +442,26 @@ export function ComicReader({ book, start, onClose }: { book: Book; start: unkno
                         </IconButton>
                         <div className="min-w-0 flex-1 truncate px-2 text-center text-[13px] text-white/80">{book.title}</div>
                         <IconButton
-                            label={fit === "width" ? "Fit whole page" : "Fit width"}
-                            onClick={() => updateSettings({ comic: { fit: fit === "width" ? "page" : "width" } })}
+                            neutral
+                            label={`${modeLabel}. Change view`}
+                            onClick={() => updateSettings({ comic: { mode: nextMode[mode] } })}
                         >
-                            {fit === "width" ? <Maximize2 size={17} /> : <MoveHorizontal size={17} />}
+                            {mode === "page" ? <RectangleVertical size={17} /> : mode === "spread" ? <BookOpen size={17} /> : <GalleryVertical size={17} />}
                         </IconButton>
-                        <IconButton neutral label={rtl ? "Reading right to left" : "Reading left to right"} active={rtl} onClick={toggleRtl}>
-                            <ArrowLeftRight size={17} />
-                        </IconButton>
+                        {strip ? null : (
+                            <IconButton
+                                neutral
+                                label={fit === "width" ? "Fit whole page" : "Fit width"}
+                                onClick={() => updateSettings({ comic: { fit: fit === "width" ? "page" : "width" } })}
+                            >
+                                {fit === "width" ? <Maximize2 size={17} /> : <MoveHorizontal size={17} />}
+                            </IconButton>
+                        )}
+                        {strip ? null : (
+                            <IconButton neutral label={rtl ? "Reading right to left" : "Reading left to right"} active={rtl} onClick={toggleRtl}>
+                                <ArrowLeftRight size={17} />
+                            </IconButton>
+                        )}
                         <IconButton neutral label="Zoom out" onClick={() => setZoom((z) => clamp(z / 1.25, 1, MAX_ZOOM))}>
                             <ZoomOut size={17} />
                         </IconButton>
@@ -314,19 +476,19 @@ export function ComicReader({ book, start, onClose }: { book: Book; start: unkno
                             min={1}
                             max={Math.max(1, total)}
                             value={page + 1}
-                            onChange={(e) => setPage(Number(e.target.value) - 1)}
+                            onChange={(e) => jump(Number(e.target.value) - 1)}
                             aria-label="Page"
                             className="h-1 flex-1 cursor-pointer"
-                            style={{ direction: rtl ? "rtl" : "ltr", accentColor: "#f5a524" }}
+                            style={{ direction: rtl && !strip ? "rtl" : "ltr", accentColor: "#f5a524" }}
                         />
                         <span className="w-16 text-right font-mono text-xs text-white/70">
-                            {page + 1} / {total}
+                            {pageLabel} / {total}
                         </span>
                     </div>
 
                     {!chrome && total > 0 ? (
                         <div className="pointer-events-none absolute bottom-2 right-3 font-mono text-[11px] text-white/45">
-                            {page + 1} / {total}
+                            {pageLabel} / {total}
                         </div>
                     ) : null}
                 </>

@@ -2,6 +2,7 @@
 //! app's data folder. Book files are copied into the app's own folder on
 //! import, so they keep working whatever happens to the original.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard};
@@ -79,6 +80,22 @@ pub struct Bookmark {
     pub created: u64,
 }
 
+/// A passage the reader marked in an EPUB. `start` and `end` count characters of the chapter's text.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct Highlight {
+    pub id: String,
+    pub book_id: String,
+    pub spine: u32,
+    pub start: u32,
+    pub end: u32,
+    /// The marked words, kept so the list reads without opening the book
+    pub text: String,
+    #[serde(default)]
+    pub note: String,
+    pub created: u64,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct LibraryData {
@@ -86,6 +103,14 @@ pub struct LibraryData {
     pub books: Vec<Book>,
     #[serde(default)]
     pub bookmarks: Vec<Bookmark>,
+    #[serde(default)]
+    pub highlights: Vec<Highlight>,
+    /// Seconds spent reading on each day ("2026-12-21"), for the reading stats
+    #[serde(default)]
+    pub reading_days: BTreeMap<String, u64>,
+    /// Files in the watched folder that were already looked at ("path|size|modified"), so a scan skips them
+    #[serde(default)]
+    pub scanned: BTreeSet<String>,
 }
 
 pub struct Store {

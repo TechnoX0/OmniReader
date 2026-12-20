@@ -13,6 +13,8 @@ import {
 } from "@/lib/update";
 import { Chip, GhostButton, PageTitle, PrimaryButton } from "./ui";
 
+const onPhone = () => !canSelfUpdate();
+
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
     return (
         <section className="border-t border-hairline py-5">
@@ -64,6 +66,33 @@ export function Settings({ onChanged }: { onChanged: () => void }) {
         }
     };
 
+    const [folderMessage, setFolderMessage] = useState<string | null>(null);
+
+    const chooseFolder = async () => {
+        const picked = await openDialog({ directory: true, multiple: false });
+        if (!picked || Array.isArray(picked)) return;
+        updateSettings({ watchFolder: picked });
+        await scanNow(picked);
+    };
+
+    const scanNow = async (folder = settings.watchFolder) => {
+        if (!folder) return;
+        setFolderMessage("Looking through the folder…");
+        try {
+            const results = await api.scanFolder(folder);
+            const added = results.filter((r) => r.status === "imported").length;
+            const failed = results.filter((r) => r.status === "error").length;
+            setFolderMessage(
+                added || failed
+                    ? `${added} added${failed ? `, ${failed} couldn't be added` : ""}.`
+                    : "Nothing new in that folder.",
+            );
+            onChanged();
+        } catch (e) {
+            setFolderMessage(errorMessage(e));
+        }
+    };
+
     const exportBackup = async () => {
         setMessage(null);
         try {
@@ -93,6 +122,7 @@ export function Settings({ onChanged }: { onChanged: () => void }) {
             setMessage(
                 `Restored progress for ${summary.matched} ${summary.matched === 1 ? "title" : "titles"}` +
                     (summary.bookmarks ? `, ${summary.bookmarks} bookmarks` : "") +
+                    (summary.highlights ? `, ${summary.highlights} highlights` : "") +
                     (summary.unmatched
                         ? `. ${summary.unmatched} in the backup aren't in your library yet: add those files, then restore again.`
                         : "."),
@@ -125,9 +155,54 @@ export function Settings({ onChanged }: { onChanged: () => void }) {
                     </p>
                 </Section>
 
+                {onPhone() ? (
+                    <Section title="Reading">
+                        <label className="flex items-center gap-3 text-[13px]">
+                            <input
+                                type="checkbox"
+                                checked={settings.volumeKeys}
+                                onChange={(e) => updateSettings({ volumeKeys: e.target.checked })}
+                                className="size-4 accent-[#f5a524]"
+                            />
+                            Turn pages with the volume buttons
+                        </label>
+                    </Section>
+                ) : (
+                    <Section title="Library folder">
+                        <p className="mb-3 max-w-md text-[13px] leading-relaxed text-muted-foreground">
+                            Pick a folder and any EPUB, CBZ or CBR files in it (and the folders inside) are added to your library
+                            when the app opens and when you come back to it. The originals stay where they are.
+                        </p>
+                        {settings.watchFolder ? (
+                            <p className="mb-3 break-all font-mono text-xs text-muted-foreground">{settings.watchFolder}</p>
+                        ) : null}
+                        <div className="flex flex-wrap gap-2">
+                            <GhostButton onClick={chooseFolder}>{settings.watchFolder ? "Change folder" : "Choose folder"}</GhostButton>
+                            {settings.watchFolder ? (
+                                <>
+                                    <GhostButton onClick={() => scanNow()}>Scan now</GhostButton>
+                                    <GhostButton
+                                        onClick={() => {
+                                            updateSettings({ watchFolder: null });
+                                            setFolderMessage(null);
+                                        }}
+                                    >
+                                        Stop watching
+                                    </GhostButton>
+                                </>
+                            ) : null}
+                        </div>
+                        {folderMessage ? (
+                            <p role="status" className="mt-3 text-[13px]">
+                                {folderMessage}
+                            </p>
+                        ) : null}
+                    </Section>
+                )}
+
                 <Section title="Backup">
                     <p className="mb-3 max-w-md text-[13px] leading-relaxed text-muted-foreground">
-                        A backup holds your reading progress, statuses, bookmarks and settings, not the book files.
+                        A backup holds your reading progress, statuses, bookmarks, highlights, reading time and settings, not the book files.
                         Restore it after adding the same books on another device.
                     </p>
                     <div className="flex flex-wrap gap-2">
@@ -175,7 +250,7 @@ export function Settings({ onChanged }: { onChanged: () => void }) {
 
                 <Section title="About">
                     <p className="text-[13px] text-muted-foreground">
-                        OmniReader {version} · reads EPUB books and CBZ comics, offline.
+                        OmniReader {version} · reads EPUB books and CBZ or CBR comics, offline.
                     </p>
                 </Section>
             </div>
