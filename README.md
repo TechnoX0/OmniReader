@@ -18,19 +18,18 @@ cargo test
 
 ## Android
 
-The Android project is generated in `src-tauri/gen/android`. On this machine the SDK and NDK are under `%LOCALAPPDATA%\Android\Sdk`; set them for the shell before building:
+The Android project is generated in `src-tauri/gen/android`. The scripts set up Android Studio's JDK, the SDK and the NDK for one run (nothing global changes):
 
 ```powershell
-$env:ANDROID_HOME = "$env:LOCALAPPDATA\Android\Sdk"
-$env:NDK_HOME = (Get-ChildItem "$env:ANDROID_HOME\ndk" -Directory | Sort-Object Name -Descending | Select-Object -First 1).FullName
-npm run tauri android dev
+npm run android:dev        # run on a connected phone or emulator
+npm run android:build      # debug APK for 64-bit phones
+npm run android:keystore   # once: creates the key that signs releases
+npm run android:release    # signed, smaller APK for installing
 ```
-
-Gradle 8 can't run on JDK 25. If the build complains, point `JAVA_HOME` at Android Studio's bundled JDK (`C:\Program Files\Android\Android Studio\jbr`) for that shell. The OmniApp project's `scripts/android.ps1` does the same.
 
 ## Releases and updates
 
-`npm run release -- patch` publishes a version; the desktop app then offers it as "Update available". Setup and details: [docs/releasing.md](docs/releasing.md) and [cloudflare/README.md](cloudflare/README.md).
+`npm run release -- patch` publishes a version; the desktop app and the phone app then offer it as "Update available". Setup and details: [docs/releasing.md](docs/releasing.md) and [cloudflare/README.md](cloudflare/README.md).
 
 ## Toolchain notes
 
@@ -46,6 +45,6 @@ Gradle 8 can't run on JDK 25. If the build complains, point `JAVA_HOME` at Andro
 
 ## Not done yet
 
-- CBR (RAR) and CB7 comics are rejected with a message. RAR needs a native library, which has to be checked for Android first.
-- Two-page spreads, vertical comic scroll, highlights, in-book search, collections, folder watching, sync, text-to-speech.
-- The Android build has not been run yet, and phones don't self-update yet (that needs the Android release flow).
+- CB7 comics are rejected with a message. CBR works on desktop only (it is converted to CBZ when imported); phones show a message.
+- Collections, sync, text-to-speech.
+- Nothing has been tried on a real phone yet.

@@ -50,6 +50,7 @@ class MainActivity : TauriActivity() {
   override fun onWebViewCreate(webView: WebView) {
     page = webView
     webView.addJavascriptInterface(volume, "OmniVolume")
+    webView.addJavascriptInterface(AppInstaller(this, webView), "OmniInstaller")
   }
 
   private fun volumeDirection(keyCode: Int): String? = when (keyCode) {

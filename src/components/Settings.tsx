@@ -4,16 +4,16 @@ import { readTextFile, writeTextFile } from "@tauri-apps/plugin-fs";
 import { api, errorMessage } from "@/lib/api";
 import { applySettings, getSettings, updateSettings, useSettings, type AppTheme } from "@/lib/settings";
 import {
-    canSelfUpdate,
     checkFailureText,
     checkForUpdate,
     currentVersion,
     installFailureText,
+    onAndroid,
     type AvailableUpdate,
 } from "@/lib/update";
 import { Chip, GhostButton, PageTitle, PrimaryButton } from "./ui";
 
-const onPhone = () => !canSelfUpdate();
+const onPhone = onAndroid;
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
     return (
@@ -57,12 +57,17 @@ export function Settings({ onChanged }: { onChanged: () => void }) {
     const installNow = async () => {
         if (!found) return;
         setInstalling(true);
-        setUpdateMessage("Installing. The app will restart by itself.");
+        setUpdateMessage(found.handsOff ? "Downloading the update…" : "Installing. The app will restart by itself.");
         try {
             await found.install();
-        } catch {
+            if (found.handsOff) {
+                // The system installer is open now; it replaces the app once you tap Update there
+                setInstalling(false);
+                setUpdateMessage("Tap Update in the window that opened to finish.");
+            }
+        } catch (e) {
             setInstalling(false);
-            setUpdateMessage(installFailureText());
+            setUpdateMessage(installFailureText(e));
         }
     };
 
@@ -217,35 +222,27 @@ export function Settings({ onChanged }: { onChanged: () => void }) {
                 </Section>
 
                 <Section title="Updates">
-                    {canSelfUpdate() ? (
-                        <>
-                            <p className="mb-3 text-[13px] text-muted-foreground">
-                                The app checks by itself when it opens. Your library and progress stay as they are.
-                            </p>
-                            <div className="flex flex-wrap gap-2">
-                                <GhostButton onClick={checkNow} disabled={checking || installing}>
-                                    {checking ? "Checking…" : "Check for updates"}
-                                </GhostButton>
-                                {found ? (
-                                    <PrimaryButton onClick={installNow} disabled={installing}>
-                                        Update to {found.version}
-                                    </PrimaryButton>
-                                ) : null}
-                            </div>
-                            {updateMessage ? (
-                                <p role="status" className="mt-3 text-[13px]">
-                                    {updateMessage}
-                                </p>
-                            ) : null}
-                            {found?.notes ? (
-                                <pre className="mt-3 whitespace-pre-wrap font-mono text-xs text-muted-foreground">{found.notes}</pre>
-                            ) : null}
-                        </>
-                    ) : (
-                        <p className="text-[13px] text-muted-foreground">
-                            Phone updates aren't built in yet. Install the newest version by hand for now.
+                    <p className="mb-3 text-[13px] text-muted-foreground">
+                        The app checks by itself when it opens. Your library and progress stay as they are.
+                    </p>
+                    <div className="flex flex-wrap gap-2">
+                        <GhostButton onClick={checkNow} disabled={checking || installing}>
+                            {checking ? "Checking…" : "Check for updates"}
+                        </GhostButton>
+                        {found ? (
+                            <PrimaryButton onClick={installNow} disabled={installing}>
+                                Update to {found.version}
+                            </PrimaryButton>
+                        ) : null}
+                    </div>
+                    {updateMessage ? (
+                        <p role="status" className="mt-3 text-[13px]">
+                            {updateMessage}
                         </p>
-                    )}
+                    ) : null}
+                    {found?.notes ? (
+                        <pre className="mt-3 whitespace-pre-wrap font-mono text-xs text-muted-foreground">{found.notes}</pre>
+                    ) : null}
                 </Section>
 
                 <Section title="About">

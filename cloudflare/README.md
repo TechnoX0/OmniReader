@@ -17,7 +17,7 @@ tampered feed can't push a bad build.
 | Request | Meaning |
 |---|---|
 | `GET /v1/app/latest.json` | What the desktop updater reads: Tauri's manifest, with the download links pointed at this Worker. `204` while a release is still being built. |
-| `GET /v1/app/android.json` | `{ version, notes, url }` for a phone. Unused until the Android release flow exists. |
+| `GET /v1/app/android.json` | `{ version, notes, url }` for a phone, which downloads the APK and opens the system installer. |
 | `GET /v1/app/download/:id` | A short-lived redirect to one file of the latest release. |
 
 ## Setting it up (once)

@@ -2,6 +2,7 @@
 # machine needs, for this one run only. Nothing global is changed.
 #
 #   npm run android:build          debug APK for 64-bit phones
+#   npm run android:release        signed, smaller APK for installing (run android:keystore once first)
 #   npm run android:dev            run on a connected phone or emulator
 #   npm run android:build -- --apk --target aarch64 --target armv7   (own arguments)
 #
@@ -13,7 +14,7 @@
 
 param(
     [Parameter(Position = 0)]
-    [ValidateSet("dev", "build")]
+    [ValidateSet("dev", "build", "release")]
     [string]$Mode = "build",
 
     [Parameter(ValueFromRemainingArguments = $true)]
@@ -48,7 +49,14 @@ $env:ANDROID_HOME = $sdk
 $env:NDK_HOME = $ndk
 
 $root = Split-Path $PSScriptRoot -Parent
-if ($Mode -eq "build" -and -not $ExtraArgs) {
+$release = $Mode -eq "release"
+if ($release) {
+    $Mode = "build"
+    if (-not $ExtraArgs) { $ExtraArgs = @("--apk", "--target", "aarch64") }
+    if (-not (Test-Path (Join-Path $root "src-tauri\gen\android\key.properties"))) {
+        Write-Warning "No signing key yet, so the APK will be unsigned and a phone won't install it. Run: npm run android:keystore"
+    }
+} elseif ($Mode -eq "build" -and -not $ExtraArgs) {
     $ExtraArgs = @("--debug", "--apk", "--target", "aarch64")
 }
 
@@ -56,5 +64,10 @@ Set-Location $root
 Write-Host "tauri android $Mode $ExtraArgs  (Java: $shortJbr)"
 npm run tauri android $Mode -- @ExtraArgs
 $code = $LASTEXITCODE
+if ($release -and $code -eq 0) {
+    $apk = Get-ChildItem (Join-Path $root "src-tauri\gen\android\app\build\outputs\apk") -Recurse -Filter "*release*.apk" |
+        Sort-Object LastWriteTime -Descending | Select-Object -First 1
+    if ($apk) { Write-Host ("`nBuilt {0}  ({1:N1} MB)" -f $apk.FullName, ($apk.Length / 1MB)) }
+}
 
 exit $code

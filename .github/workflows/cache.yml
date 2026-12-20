@@ -40,3 +40,42 @@ jobs:
 
       # Compiles exactly what the release compiles, but makes no installer and needs no key
       - run: npm run tauri build -- --no-bundle --config '{"bundle":{"createUpdaterArtifacts":false}}'
+
+  android:
+    runs-on: ubuntu-latest
+    env:
+      NDK_VERSION: 29.0.13846066
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      # Same key as release.yml's android job
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          shared-key: android
+
+      - name: Android SDK pieces
+        run: |
+          sdkmanager=$(ls -d "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager | sort -V | tail -1)
+          yes | "$sdkmanager" --licenses > /dev/null || true
+          "$sdkmanager" "platforms;android-36" "build-tools;36.1.0" "ndk;$NDK_VERSION"
+          echo "NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+
+      - run: npm ci
+
+      # Unsigned: only the compiled Rust matters here, and the cache is made from it
+      - run: npm run tauri android build -- --apk --target aarch64

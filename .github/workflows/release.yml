@@ -6,11 +6,11 @@
 #
 # release: creates the GitHub Release (with notes), so the builds can add to it.
 # windows: a signed installer plus the update file the app reads.
+# android: a signed APK. It needs two secrets, ANDROID_KEYSTORE_BASE64 and ANDROID_KEYSTORE_PASSWORD (docs/releasing.md).
 # The update Worker (cloudflare/) serves them to the app, since this repo is private. Setup: cloudflare/README.md.
 #
 # The Rust caches are filled by cache.yml (on main), not here: a tag can only read caches made on the
 # default branch, so saving one from a release run would never be used.
-# Android builds are not here yet: they come with the Android release flow.
 name: Release
 
 on:
@@ -74,3 +74,73 @@ jobs:
           tagName: ${{ github.ref_name }}
           args: --bundles nsis
           includeUpdaterJson: true
+
+  android:
+    needs: release
+    runs-on: ubuntu-latest
+    env:
+      NDK_VERSION: 29.0.13846066
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          shared-key: android
+          save-if: false
+
+      # The runner already has the Android SDK; this only adds the exact pieces the app builds with
+      - name: Android SDK pieces
+        run: |
+          sdkmanager=$(ls -d "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager | sort -V | tail -1)
+          yes | "$sdkmanager" --licenses > /dev/null || true
+          "$sdkmanager" "platforms;android-36" "build-tools;36.1.0" "ndk;$NDK_VERSION"
+          echo "NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+
+      - run: npm ci
+
+      - run: node scripts/set-version.mjs "${{ github.ref_name }}"
+
+      # The same key every time: Android only installs an update signed like the app it replaces.
+      # The secrets go in through the environment, never pasted into the script, so characters like $ or `
+      # in the password reach the build untouched.
+      - name: Signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > "$RUNNER_TEMP/omnireader-release.jks"
+          password=$(printf '%s' "$KEYSTORE_PASSWORD" | tr -d '\r\n')
+          store="$RUNNER_TEMP/omnireader-release.jks"
+          printf 'storeFile=%s\nstorePassword=%s\nkeyAlias=omnireader\nkeyPassword=%s\n' "$store" "$password" "$password" > src-tauri/gen/android/key.properties
+          # Say whether the password opens the keystore, without printing it
+          if keytool -list -keystore "$store" -storepass "$password" > /dev/null 2>&1; then
+            echo "The keystore password is correct."
+          else
+            echo "::error::ANDROID_KEYSTORE_PASSWORD doesn't open the keystore. Check the secret."
+            exit 1
+          fi
+
+      - run: npm run tauri android build -- --apk --target aarch64
+
+      - name: Attach the APK to the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          cp src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk "omnireader-$version.apk"
+          gh release upload "$GITHUB_REF_NAME" "omnireader-$version.apk" --clobber

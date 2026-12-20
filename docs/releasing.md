@@ -35,6 +35,7 @@ The tag starts the **Release** workflow (watch it under the repository's *Action
 
 1. **release** creates the GitHub Release first, with notes (your commit messages since the previous tag).
 2. **windows** builds the `.exe` installer, signs the update file and attaches both, with `latest.json`.
+3. **android** builds a signed APK (`omnireader-<version>.apk`) and attaches it to the same release.
 
 ### Why a second workflow keeps caches warm
 
@@ -48,7 +49,26 @@ It only helps once your work is on `main`.
 - The Worker reads the latest release from GitHub with the read-only token and rewrites the download links to point at itself.
 - The app downloads the signed installer, verifies its signature against the public key built into the app (`plugins.updater.pubkey` in `src-tauri/tauri.conf.json`), installs it quietly and restarts. A wrong signature is refused.
 - Settings → Updates has a **Check for updates** button for doing it on demand.
-- **Phones don't update themselves yet.** Android needs its own signing key and an installer bridge; that comes with the Android release flow.
+- **Phones** read `GET /v1/app/android.json` instead. Pressing Update makes the app download the APK from the Worker and open Android's installer, where you tap **Update** once. The first time, Android also asks you to allow OmniReader to install apps (a settings page opens; turn it on and press Update again).
+  The bridge is [AppInstaller.kt](../src-tauri/gen/android/app/src/main/java/com/meroy/omnireader/AppInstaller.kt).
+
+## The Android signing key (once)
+
+Android only installs an update signed with the same key as the app it replaces, so the key has to be made once and kept.
+
+```powershell
+npm run android:keystore
+```
+
+It asks for a password, creates `%USERPROFILE%\.omnireader-signing\omnireader-release.jks`, writes `src-tauri/gen/android/key.properties` (git-ignored) so `npm run android:release` signs your own builds, and copies the key file, as text, to your clipboard.
+Then add two GitHub secrets (repository **Settings → Secrets and variables → Actions**):
+
+| Secret | Value |
+|---|---|
+| `ANDROID_KEYSTORE_BASE64` | paste from the clipboard |
+| `ANDROID_KEYSTORE_PASSWORD` | the password you chose |
+
+**Back up the `.omnireader-signing` folder somewhere private.** If the key is lost, installed phones can't be updated; the app would have to be uninstalled first (which deletes its library).
 
 ## The first install
 

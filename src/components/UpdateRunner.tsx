@@ -13,6 +13,7 @@ const CHECK_EVERY_MS = 6 * 60 * 60 * 1000;
 export function UpdateRunner() {
     const [update, setUpdate] = useState<AvailableUpdate | null>(null);
     const [state, setState] = useState<"idle" | "installing" | "failed">("idle");
+    const [failure, setFailure] = useState("");
 
     useEffect(() => {
         let stopped = false;
@@ -46,7 +47,10 @@ export function UpdateRunner() {
         setState("installing");
         try {
             await update.install();
-        } catch {
+            // On a phone the system installer is open now and the app is replaced after you tap Update there
+            if (update.handsOff) setUpdate(null);
+        } catch (e) {
+            setFailure(installFailureText(e));
             setState("failed");
         }
     };
@@ -70,9 +74,11 @@ export function UpdateRunner() {
             </div>
             <p className="mt-2 text-[13px] text-muted-foreground">
                 {state === "installing"
-                    ? "Installing. The app will restart by itself."
+                    ? update.handsOff
+                        ? "Downloading. Your phone will ask you to tap Update."
+                        : "Installing. The app will restart by itself."
                     : state === "failed"
-                      ? installFailureText()
+                      ? failure
                       : "Your library and progress stay as they are."}
             </p>
             <div className="mt-3 flex gap-2">

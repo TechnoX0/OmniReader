@@ -13,7 +13,7 @@ import {
     type Status,
 } from "@/lib/api";
 import { updateSettings, useSettings } from "@/lib/settings";
-import { canSelfUpdate } from "@/lib/update";
+import { onAndroid } from "@/lib/update";
 import { Chip, GhostButton, IconButton, PageTitle, PrimaryButton, useDismiss } from "./ui";
 
 type TypeFilter = "all" | "epub" | "cbz";
@@ -239,7 +239,7 @@ export function Library({
     const changedRef = useRef(onChanged);
     changedRef.current = onChanged;
     useEffect(() => {
-        if (!watchFolder || !canSelfUpdate()) return;
+        if (!watchFolder || onAndroid()) return;
         let stopped = false;
         const scan = async () => {
             if (Date.now() - lastScan.current < 15_000) return;

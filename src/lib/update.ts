@@ -6,8 +6,10 @@ export const FEED = "https://omnireader-updates.meroypaul.workers.dev/v1/app";
 export interface AvailableUpdate {
     version: string;
     notes: string;
-    /** Downloads the signed installer, installs it and restarts the app. */
+    /** Windows installs it and restarts. A phone downloads it and opens the system installer, where you tap Update. */
     install: () => Promise<void>;
+    /** True when installing hands over to the phone's installer instead of restarting the app */
+    handsOff: boolean;
 }
 
 export const onAndroid = (): boolean => /android/i.test(navigator.userAgent);
@@ -31,11 +33,14 @@ export function isNewer(a: string, b: string): boolean {
     return false;
 }
 
-/** Whether this build can update itself. Phones can't yet: they need a hand-installed APK for now. */
-export const canSelfUpdate = (): boolean => !onAndroid();
+/** Android has not yet let the app install other apps. Its settings page is open; try again after allowing it. */
+export class NeedsInstallPermission extends Error {}
 
 /** What to tell the person when installing failed. */
-export const installFailureText = (): string => "The update didn't install. Try again in a moment.";
+export const installFailureText = (error?: unknown): string =>
+    error instanceof NeedsInstallPermission
+        ? "Allow OmniReader to install updates in the settings that just opened, then press Update again."
+        : "The update didn't install. Try again in a moment.";
 
 /**
  * What to tell the person when checking failed. The cause matters: "no connection" means check the
@@ -55,12 +60,46 @@ export function checkFailureText(error: unknown, online = navigator.onLine): str
     return "Couldn't check for updates. Try again in a moment.";
 }
 
+interface PhoneInstaller {
+    install(url: string): void;
+}
+
+/** Hands the download to the phone's installer (AppInstaller.kt) and waits until the system installer is open. */
+function installOnPhone(url: string): Promise<void> {
+    const w = window as unknown as { OmniInstaller?: PhoneInstaller; __omniApk?: (state: string) => void };
+    const bridge = w.OmniInstaller;
+    if (!bridge) return Promise.reject(new Error("This build can't install updates by itself."));
+
+    return new Promise<void>((resolve, reject) => {
+        const finish = (done: () => void) => {
+            clearTimeout(timer);
+            delete w.__omniApk;
+            done();
+        };
+        const timer = setTimeout(() => finish(() => reject(new Error("The update took too long to download."))), 5 * 60_000);
+        w.__omniApk = (state) => {
+            if (state === "opening") finish(resolve);
+            else if (state === "permission") finish(() => reject(new NeedsInstallPermission()));
+            else if (state.startsWith("error:")) finish(() => reject(new Error(state.slice(6).trim())));
+        };
+        bridge.install(url);
+    });
+}
+
 /**
  * Asks the feed whether a newer version exists. Null means you are up to date, or nothing has been
  * released yet. Throws when the feed can't be reached, which callers treat as "try again later".
  */
 export async function checkForUpdate(): Promise<AvailableUpdate | null> {
-    if (!canSelfUpdate()) return null;
+    if (onAndroid()) {
+        const res = await fetch(`${FEED}/android.json`, { cache: "no-store" });
+        if (res.status === 404 || res.status === 204) return null;
+        if (!res.ok) throw new Error(`The update feed answered ${res.status}.`);
+        const latest = (await res.json()) as { version: string; notes: string; url: string };
+        if (!isNewer(latest.version, await currentVersion())) return null;
+        return { version: latest.version, notes: latest.notes, handsOff: true, install: () => installOnPhone(latest.url) };
+    }
+
     // Loaded only on desktop: these plugins don't exist in the phone build
     const { check } = await import("@tauri-apps/plugin-updater");
     const update = await check();
@@ -68,6 +107,7 @@ export async function checkForUpdate(): Promise<AvailableUpdate | null> {
     return {
         version: update.version,
         notes: update.body ?? "",
+        handsOff: false,
         install: async () => {
             await update.downloadAndInstall();
             const { relaunch } = await import("@tauri-apps/plugin-process");
