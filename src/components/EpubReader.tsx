@@ -27,6 +27,8 @@ import { chapterLabel, estimate, excerptOnScreen, PAD_Y, SPREAD_AT } from "@/lib
 import { easeExit, fade, pressPoint, reducedMotion, revealTheme, rowMotion, springs } from "@/lib/motion";
 import { notePage, timeFor } from "@/lib/pace";
 import { useReadingTime } from "@/lib/readingTime";
+import { clearSystemSelectionMenu, useOwnSelectionMenu } from "@/lib/selectionMenu";
+import { onAndroid } from "@/lib/update";
 import { useVolumeKeys } from "@/lib/volume";
 import { Segmented, SwapIcon, useNarrow } from "./motion";
 import { IconButton } from "./ui";
@@ -569,6 +571,7 @@ export function EpubReader({ book, start, onClose }: { book: Book; start: unknow
             setPick(null);
             return;
         }
+        clearSystemSelectionMenu();
         const { start, end } = rangeToOffsets(doc.body, range);
         const rect = range.getBoundingClientRect();
         setEditing(null);
@@ -665,6 +668,7 @@ export function EpubReader({ book, start, onClose }: { book: Book; start: unknow
         });
         doc.addEventListener("touchend", (e) => {
             if (!touchStart || settingsRef.current.mode !== "paged") return;
+            if (win.getSelection()?.toString()) return;
             const dx = e.changedTouches[0].clientX - touchStart.x;
             const dy = e.changedTouches[0].clientY - touchStart.y;
             touchStart = null;
@@ -733,6 +737,9 @@ export function EpubReader({ book, start, onClose }: { book: Book; start: unknow
     }, [scheduleLayout]);
 
     useVolumeKeys((direction) => turn(direction === "down" ? 1 : -1));
+
+    // The note box and the search box keep Android's menu, for pasting
+    useOwnSelectionMenu(panel === null && editing === null);
 
     // Android: Back closes what is on top, then the book
     useBackButton(true, close);
@@ -852,6 +859,17 @@ export function EpubReader({ book, start, onClose }: { book: Book; start: unknow
         } catch (e) {
             flash(errorMessage(e));
         }
+    };
+
+    const copyPick = async (p: Pick) => {
+        try {
+            await navigator.clipboard.writeText(p.text);
+            flash("Copied");
+        } catch {
+            flash("Couldn't copy that");
+        }
+        frameRef.current?.contentWindow?.getSelection()?.removeAllRanges();
+        setPick(null);
     };
 
     const saveNote = async () => {
@@ -1093,7 +1111,7 @@ export function EpubReader({ book, start, onClose }: { book: Book; start: unknow
                                     {...popup}
                                     className="absolute z-10 flex gap-1 rounded-xl p-1 shadow-lg"
                                     style={{
-                                        left: Math.max(8, Math.min(pick.x - 80, (hostRef.current?.clientWidth ?? 600) - 176)),
+                                        left: Math.max(8, Math.min(pick.x - (onAndroid() ? 112 : 80), (hostRef.current?.clientWidth ?? 600) - (onAndroid() ? 240 : 176))),
                                         top: Math.max(4, pick.y),
                                         background: theme.fg,
                                         color: theme.bg,
@@ -1106,6 +1124,11 @@ export function EpubReader({ book, start, onClose }: { book: Book; start: unknow
                                     <button type="button" onClick={() => addHighlight(pick, true)} className="press rounded-lg px-3 py-1.5 text-[13px]">
                                         Note
                                     </button>
+                                    {onAndroid() ? (
+                                        <button type="button" onClick={() => copyPick(pick)} className="press rounded-lg px-3 py-1.5 text-[13px]">
+                                            Copy
+                                        </button>
+                                    ) : null}
                                 </motion.div>
                             ) : null}
                             {editing ? (

@@ -1,6 +1,7 @@
 package com.meroy.omnireader
 
 import android.os.Bundle
+import android.view.ActionMode
 import android.view.KeyEvent
 import android.view.View
 import android.webkit.JavascriptInterface
@@ -24,9 +25,31 @@ class VolumeKeys {
   }
 }
 
+/**
+ * While a book is open, selected text gets the app's own Highlight / Note / Copy bar, so Android's
+ * floating menu, which would cover it, is kept empty (`window.OmniSelection.hide(true)`). The
+ * selection and its handles are untouched, and text boxes keep the normal menu.
+ */
+class SelectionMenu(private val activity: MainActivity) {
+  @Volatile
+  var hidden = false
+
+  @JavascriptInterface
+  fun hide(on: Boolean) {
+    hidden = on
+  }
+
+  @JavascriptInterface
+  fun clear() {
+    activity.runOnUiThread { activity.emptySelectionMenu() }
+  }
+}
+
 class MainActivity : TauriActivity() {
   private val volume = VolumeKeys()
   private var page: WebView? = null
+  private val selection = SelectionMenu(this)
+  private var selecting: ActionMode? = null
 
   override fun onCreate(savedInstanceState: Bundle?) {
     enableEdgeToEdge()
@@ -50,7 +73,27 @@ class MainActivity : TauriActivity() {
   override fun onWebViewCreate(webView: WebView) {
     page = webView
     webView.addJavascriptInterface(volume, "OmniVolume")
+    webView.addJavascriptInterface(selection, "OmniSelection")
     webView.addJavascriptInterface(AppInstaller(this, webView), "OmniInstaller")
+  }
+
+  override fun onActionModeStarted(mode: ActionMode) {
+    super.onActionModeStarted(mode)
+    selecting = mode
+    emptySelectionMenu()
+  }
+
+  override fun onActionModeFinished(mode: ActionMode) {
+    if (selecting === mode) selecting = null
+    super.onActionModeFinished(mode)
+  }
+
+  fun emptySelectionMenu() {
+    if (!selection.hidden) return
+    selecting?.let {
+      it.menu.clear()
+      it.invalidateContentRect()
+    }
   }
 
   private fun volumeDirection(keyCode: Int): String? = when (keyCode) {
