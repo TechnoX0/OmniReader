@@ -84,16 +84,19 @@ export function GhostButton({
     onClick,
     children,
     disabled,
+    autoFocus,
 }: {
     onClick: () => void;
     children: ReactNode;
     disabled?: boolean;
+    autoFocus?: boolean;
 }) {
     return (
         <button
             type="button"
             onClick={onClick}
             disabled={disabled}
+            autoFocus={autoFocus}
             className="press flex items-center gap-2 rounded-lg border border-border px-4 py-2 text-[13px] hover:bg-secondary disabled:opacity-50"
         >
             {children}

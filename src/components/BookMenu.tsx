@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { createPortal } from "react-dom";
-import { ask } from "@tauri-apps/plugin-dialog";
 import { MoreHorizontal } from "lucide-react";
 import { api, errorMessage, STATUS_LABEL, type Book, type Status } from "@/lib/api";
 import { useBackButton } from "@/lib/back";
@@ -60,6 +59,7 @@ function EditForm({ book, onClose, onSaved }: { book: Book; onClose: () => void;
 export function BookMenu({ book, onChanged, className = "" }: { book: Book; onChanged: () => void; className?: string }) {
     const [at, setAt] = useState<{ left: number; top: number; up: boolean } | null>(null);
     const [editing, setEditing] = useState(false);
+    const [removing, setRemoving] = useState(false);
     const trigger = useRef<HTMLButtonElement>(null);
     const menu = useRef<HTMLDivElement>(null);
     const open = at !== null;
@@ -102,14 +102,7 @@ export function BookMenu({ book, onChanged, className = "" }: { book: Book; onCh
     };
 
     const remove = async () => {
-        setAt(null);
-        const yes = await ask(`Remove “${book.title}” from your library? Your reading progress for it will be lost.`, {
-            title: "Remove book",
-            kind: "warning",
-            okLabel: "Remove",
-            cancelLabel: "Cancel",
-        });
-        if (!yes) return;
+        setRemoving(false);
         await api.removeBook(book.id);
         onChanged();
     };
@@ -166,7 +159,14 @@ export function BookMenu({ book, onChanged, className = "" }: { book: Book; onCh
                             >
                                 Edit details
                             </button>
-                            <button type="button" onClick={remove} className="w-full rounded-lg px-3 py-2 text-left text-destructive hover:bg-secondary">
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    setAt(null);
+                                    setRemoving(true);
+                                }}
+                                className="w-full rounded-lg px-3 py-2 text-left text-destructive hover:bg-secondary"
+                            >
                                 Remove from library
                             </button>
                         </motion.div>
@@ -176,6 +176,20 @@ export function BookMenu({ book, onChanged, className = "" }: { book: Book; onCh
             )}
             <Dialog open={editing} onClose={() => setEditing(false)} label="Edit details">
                 <EditForm book={book} onClose={() => setEditing(false)} onSaved={onChanged} />
+            </Dialog>
+            <Dialog open={removing} onClose={() => setRemoving(false)} label="Remove book">
+                <h2 className="font-serif text-xl">Remove this book?</h2>
+                <p className="mt-2 break-words text-[13px] leading-relaxed text-muted-foreground">
+                    “{book.title}” leaves your library, along with its reading progress, bookmarks and highlights.
+                </p>
+                <div className="mt-5 flex justify-end gap-2">
+                    <GhostButton onClick={() => setRemoving(false)} autoFocus>
+                        Cancel
+                    </GhostButton>
+                    <button type="button" onClick={remove} className="press rounded-lg bg-destructive px-4 py-2 text-[13px] font-medium text-background hover:opacity-90">
+                        Remove
+                    </button>
+                </div>
             </Dialog>
         </>
     );
