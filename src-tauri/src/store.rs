@@ -16,6 +16,7 @@ use serde_json::Value;
 pub enum Kind {
     Epub,
     Cbz,
+    Pdf,
 }
 
 impl Kind {
@@ -23,6 +24,7 @@ impl Kind {
         match self {
             Kind::Epub => "epub",
             Kind::Cbz => "cbz",
+            Kind::Pdf => "pdf",
         }
     }
 }

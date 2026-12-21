@@ -188,7 +188,7 @@ export function Settings({ onChanged, onStats }: { onChanged: () => void; onStat
                 ) : (
                     <Section title="Library folder">
                         <p className="mb-3 max-w-md text-[13px] leading-relaxed text-muted-foreground">
-                            Pick a folder and any EPUB, CBZ or CBR files in it (and the folders inside) are added to your library
+                            Pick a folder and any EPUB, PDF, CBZ or CBR files in it (and the folders inside) are added to your library
                             when the app opens and when you come back to it. The originals stay where they are.
                         </p>
                         {settings.watchFolder ? (
@@ -260,7 +260,7 @@ export function Settings({ onChanged, onStats }: { onChanged: () => void; onStat
 
                 <Section title="About">
                     <p className="text-[13px] text-muted-foreground">
-                        OmniReader {version} · reads EPUB books and CBZ or CBR comics, offline.
+                        OmniReader {version} · reads EPUB and PDF books and CBZ or CBR comics, offline.
                     </p>
                 </Section>
             </div>

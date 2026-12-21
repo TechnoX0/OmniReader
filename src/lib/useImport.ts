@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { api, errorMessage, type ImportResult } from "./api";
+import { pdfError, preparePdf } from "./pdf";
 import { useSettings } from "./settings";
 import { onAndroid } from "./update";
 
@@ -18,6 +19,30 @@ function summarize(results: ImportResult[]): string {
     return parts.join(" · ");
 }
 
+declare global {
+    interface Window {
+        /** Android: the name of a picked file, which its content link doesn't say (MainActivity.kt) */
+        OmniFiles?: { name(uri: string): string | null };
+    }
+}
+
+/** A new PDF still needs its page count, cover and title. One that can never be opened is taken out again. */
+async function finishImports(results: ImportResult[]) {
+    for (const r of results) {
+        if (r.status !== "imported" || r.book?.kind !== "pdf") continue;
+        try {
+            await preparePdf(r.book.id, true);
+        } catch (e) {
+            const hopeless = e instanceof Error && (e.name === "InvalidPDFException" || e.name === "PasswordException");
+            if (!hopeless) continue;
+            await api.removeBook(r.book.id).catch(() => {});
+            r.status = "error";
+            r.error = pdfError(e);
+            r.book = null;
+        }
+    }
+}
+
 /** Every way books get in: the file picker, dropping files on the window, and the watched folder */
 export function useImport(onChanged: () => void) {
     const [notice, setNotice] = useState<string | null>(null);
@@ -32,7 +57,8 @@ export function useImport(onChanged: () => void) {
         setBusy(true);
         setNotice(null);
         try {
-            const results = await api.importBooks(paths);
+            const results = await api.importBooks(paths, window.OmniFiles && paths.map((p) => window.OmniFiles!.name(p)));
+            await finishImports(results);
             setNotice(summarize(results));
             changed.current();
         } catch (e) {
@@ -45,7 +71,7 @@ export function useImport(onChanged: () => void) {
     const pick = useCallback(async () => {
         const picked = await openDialog({
             multiple: true,
-            filters: [{ name: "Books and comics", extensions: ["epub", "cbz", "cbr"] }],
+            filters: [{ name: "Books and comics", extensions: ["epub", "pdf", "cbz", "cbr"] }],
         });
         if (picked) await importPaths(Array.isArray(picked) ? picked : [picked]);
     }, [importPaths]);
@@ -81,6 +107,7 @@ export function useImport(onChanged: () => void) {
             lastScan.current = Date.now();
             try {
                 const results = await api.scanFolder(watchFolder);
+                await finishImports(results);
                 if (stopped || results.length === 0) return;
                 setNotice(`From your folder: ${summarize(results)}`);
                 changed.current();

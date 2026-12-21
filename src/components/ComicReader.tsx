@@ -1,19 +1,44 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowLeft, ArrowLeftRight, BookOpen, GalleryVertical, Maximize2, MoveHorizontal, RectangleVertical, ZoomIn, ZoomOut } from "lucide-react";
-import { api, bookUrl, errorMessage, type Book, type ComicPosition } from "@/lib/api";
-import { updateSettings, useSettings } from "@/lib/settings";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { AnimatePresence } from "motion/react";
+import type { PDFDocumentLoadingTask, PDFDocumentProxy } from "pdfjs-dist";
+import {
+    ArrowLeft,
+    ArrowLeftRight,
+    BookOpen,
+    Bookmark as BookmarkIcon,
+    Check,
+    GalleryVertical,
+    List,
+    Maximize2,
+    MoveHorizontal,
+    RectangleVertical,
+    ZoomIn,
+    ZoomOut,
+} from "lucide-react";
+import { api, bookUrl, errorMessage, type Book, type Bookmark, type ComicPosition } from "@/lib/api";
+import { openPdf, pdfError, preparePdf, readOutline, type OutlineItem } from "@/lib/pdf";
+import { updateSettings, useSettings, type Settings } from "@/lib/settings";
 import { useBackButton } from "@/lib/back";
 import { useReadingTime } from "@/lib/readingTime";
 import { useVolumeKeys } from "@/lib/volume";
+import { SwapIcon, useNarrow } from "./motion";
+import { PdfPage } from "./PdfPage";
+import { PdfPanel } from "./PdfPanel";
 import { IconButton } from "./ui";
 
 const MAX_ZOOM = 5;
 const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n));
 
+/** Reads anything made of pages: comics, whose pages are pictures, and PDFs, whose pages are drawn here */
 export function ComicReader({ book, start, onClose }: { book: Book; start: unknown | null; onClose: () => void }) {
-    const { comic } = useSettings();
-    const fit = comic.fit;
-    const mode = comic.mode;
+    const settings = useSettings();
+    const isPdf = book.kind === "pdf";
+    // PDFs and comics are read differently, so each keeps its own view
+    const view = isPdf ? settings.pdf : settings.comic;
+    const setView = (patch: Partial<Settings["comic"]>) => updateSettings(isPdf ? { pdf: patch } : { comic: patch });
+    const fit = view.fit;
+    const mode = view.mode;
+    const narrow = useNarrow();
     const initial = (start ?? book.position) as Partial<ComicPosition> | null;
 
     const [pages, setPages] = useState<string[] | null>(null);
@@ -27,6 +52,13 @@ export function ComicReader({ book, start, onClose }: { book: Book; start: unkno
     const [broken, setBroken] = useState<Set<number>>(new Set());
     /** width / height of each page once it has loaded, so the strip keeps its length steady */
     const [ratios, setRatios] = useState<Record<number, number>>({});
+    const [doc, setDoc] = useState<PDFDocumentProxy | null>(null);
+    /** A PDF's first page shape, which the others usually share */
+    const [shape, setShape] = useState(2 / 3);
+    const [outline, setOutline] = useState<OutlineItem[]>([]);
+    const [marks, setMarks] = useState<Bookmark[]>([]);
+    const [panel, setPanel] = useState(false);
+    const [marked, setMarked] = useState(false);
 
     const scroller = useRef<HTMLDivElement>(null);
     const saveTimer = useRef<number | undefined>(undefined);
@@ -41,17 +73,41 @@ export function ComicReader({ book, start, onClose }: { book: Book; start: unkno
 
     useEffect(() => {
         let dead = false;
-        api.comicPages(book.id)
-            .then((list) => {
-                if (dead) return;
-                setPages(list);
-                setPage((p) => clamp(p, 0, Math.max(0, list.length - 1)));
-            })
-            .catch((e) => !dead && setError(errorMessage(e)));
+        let task: PDFDocumentLoadingTask | null = null;
+        const show = (list: string[]) => {
+            setPages(list);
+            setPage((p) => clamp(p, 0, Math.max(0, list.length - 1)));
+        };
+        const open = async () => {
+            if (!isPdf) {
+                const list = await api.comicPages(book.id);
+                if (!dead) show(list);
+                return;
+            }
+            task = await openPdf(book.id);
+            if (dead) return void task.destroy();
+            const pdf = await task.promise;
+            const first = (await pdf.getPage(1)).getViewport({ scale: 1 });
+            if (dead) return;
+            setShape(first.width / first.height);
+            setDoc(pdf);
+            show(Array.from({ length: pdf.numPages }, (_, i) => String(i)));
+            const contents = await readOutline(pdf);
+            if (!dead) setOutline(contents);
+            // A PDF that was added without a cover gets one now
+            if (!book.cover) preparePdf(book.id, false).catch(() => {});
+        };
+        open().catch((e) => !dead && setError(isPdf ? pdfError(e) : errorMessage(e)));
+        if (isPdf) {
+            api.library()
+                .then((l) => !dead && setMarks(l.bookmarks.filter((m) => m.bookId === book.id)))
+                .catch(() => {});
+        }
         return () => {
             dead = true;
+            task?.destroy();
         };
-    }, [book.id]);
+    }, [book.id, book.cover, isPdf]);
 
     // ---- saving progress -----------------------------------------------------------
     const save = useCallback(async () => {
@@ -86,14 +142,26 @@ export function ComicReader({ book, start, onClose }: { book: Book; start: unkno
         onClose();
     }, [save, onClose]);
 
+    // In the strip, zooming keeps what is in the middle of the screen where it is
+    const zoomed = useRef(zoom);
+    useLayoutEffect(() => {
+        const el = scroller.current;
+        const by = zoom / zoomed.current;
+        zoomed.current = zoom;
+        if (!el || mode !== "scroll" || by === 1) return;
+        el.scrollTop = (el.scrollTop + el.clientHeight / 2) * by - el.clientHeight / 2;
+        el.scrollLeft = (el.scrollLeft + el.clientWidth / 2) * by - el.clientWidth / 2;
+    }, [zoom, mode]);
+
     // ---- the page on screen --------------------------------------------------------
     useEffect(() => {
         if (mode === "scroll") return;
         setZoom(1);
-        setNatural(null);
+        // A PDF keeps its canvas, with the old page on it until the new one is drawn
+        if (!isPdf) setNatural(null);
         setBroken(new Set());
         scroller.current?.scrollTo(0, 0);
-    }, [page, mode]);
+    }, [page, mode, isPdf]);
 
     useReadingTime();
     const strip = mode === "scroll";
@@ -101,12 +169,12 @@ export function ComicReader({ book, start, onClose }: { book: Book; start: unkno
 
     // Fetch the next pages ahead of time so turning is instant
     useEffect(() => {
-        if (!pages || strip) return;
+        if (!pages || strip || isPdf) return;
         [cols, cols + 1, cols + 2, -1, -2].forEach((d) => {
             const name = pages[page + d];
             if (name) new Image().src = bookUrl(book.id, name);
         });
-    }, [page, pages, book.id, cols, strip]);
+    }, [page, pages, book.id, cols, strip, isPdf]);
 
     useEffect(() => {
         const el = scroller.current;
@@ -236,7 +304,8 @@ export function ComicReader({ book, start, onClose }: { book: Book; start: unkno
                 setZoom((z) => clamp(z / 1.25, 1, MAX_ZOOM));
                 break;
             case "Escape":
-                close();
+                if (panel) setPanel(false);
+                else close();
                 break;
         }
     };
@@ -247,6 +316,7 @@ export function ComicReader({ book, start, onClose }: { book: Book; start: unkno
     }, []);
 
     useBackButton(true, close);
+    useBackButton(panel, () => setPanel(false));
 
     // ---- mouse and touch ------------------------------------------------------------
     const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -316,6 +386,23 @@ export function ComicReader({ book, start, onClose }: { book: Book; start: unkno
         await api.setRtl(book.id, next).catch(() => {});
     };
 
+    const addMark = async () => {
+        const at = outline.filter((item) => item.page <= page).pop();
+        const label = `${at ? `${at.label} · ` : ""}Page ${page + 1}`;
+        try {
+            const m = await api.addBookmark(book.id, label, (page + 1) / Math.max(1, total), { page } satisfies ComicPosition);
+            setMarks((x) => [...x, m]);
+            setMarked(true);
+            setTimeout(() => setMarked(false), 1800);
+        } catch {
+            // Nothing was saved, so the tick doesn't show
+        }
+    };
+    const removeMark = async (id: string) => {
+        await api.removeBookmark(id).catch(() => {});
+        setMarks((x) => x.filter((m) => m.id !== id));
+    };
+
     // ---- sizing the image -----------------------------------------------------------
     let width: number | undefined;
     if (natural && box.w) {
@@ -330,6 +417,27 @@ export function ComicReader({ book, start, onClose }: { book: Book; start: unkno
     const modeLabel = mode === "page" ? "One page at a time" : mode === "spread" ? "Two pages side by side" : "Vertical scroll";
     const nextMode = { page: "spread", spread: "scroll", scroll: "page" } as const;
     const markBroken = (i: number) => setBroken((b) => new Set(b).add(i));
+    // A PDF page at full width on a big monitor would be enormous
+    const stripWidth = isPdf ? Math.min(box.w, 900) : box.w;
+
+    /** One page, however this kind of book draws it */
+    const picture = (i: number, props: { key?: React.Key; className: string; style?: React.CSSProperties; onSize?: (w: number, h: number) => void }) => {
+        const { key = i, onSize, ...look } = props;
+        const label = `Page ${i + 1} of ${total}`;
+        if (doc) return <PdfPage key={key} doc={doc} index={i} label={label} onSize={onSize} onError={() => markBroken(i)} {...look} />;
+        return (
+            <img
+                key={key}
+                src={bookUrl(book.id, pages![i])}
+                alt={label}
+                loading={strip ? "lazy" : undefined}
+                draggable={false}
+                onLoad={(e) => onSize?.(e.currentTarget.naturalWidth, e.currentTarget.naturalHeight)}
+                onError={() => markBroken(i)}
+                {...look}
+            />
+        );
+    };
 
     const barClass = `absolute inset-x-0 z-10 flex items-center gap-1 bg-black/80 px-2 text-white transition-[opacity,translate] duration-300 ease-out-soft ${
         chrome ? "opacity-100" : "pointer-events-none opacity-0"
@@ -342,7 +450,7 @@ export function ComicReader({ book, start, onClose }: { book: Book; start: unkno
         >
             {error ? (
                 <div className="flex h-full flex-col items-center justify-center gap-3 px-8 text-center">
-                    <p className="font-serif text-xl">This comic couldn't be opened</p>
+                    <p className="font-serif text-xl">This {isPdf ? "PDF" : "comic"} couldn't be opened</p>
                     <p className="max-w-sm text-[13px] text-white/60">{error}</p>
                     <button type="button" onClick={close} className="rounded-lg border border-white/30 px-4 py-2 text-[13px]">
                         Back to library
@@ -352,6 +460,7 @@ export function ComicReader({ book, start, onClose }: { book: Book; start: unkno
                 <>
                     <div
                         ref={scroller}
+                        data-pages
                         tabIndex={-1}
                         onClick={onClick}
                         onDoubleClick={() => setZoom((z) => (z > 1 ? 1 : 2.5))}
@@ -363,35 +472,32 @@ export function ComicReader({ book, start, onClose }: { book: Book; start: unkno
                         onTouchMove={onTouchMove}
                         onTouchEnd={onTouchEnd}
                         onScroll={onStripScroll}
-                        className="scroll-on-dark flex size-full overflow-auto outline-none"
+                        className={`scroll-on-dark flex size-full overflow-auto outline-none ${isPdf ? "scroll-pt-14" : ""}`}
                         style={{ touchAction: "pan-x pan-y", cursor: zoom > 1 ? "grab" : "default" }}
                     >
                         {pages && strip ? (
-                            <div className="mx-auto flex shrink-0 flex-col" style={{ width: box.w ? `${box.w * zoom}px` : "100%" }}>
+                            <div
+                                className={`mx-auto flex h-max shrink-0 flex-col ${isPdf ? "gap-2 py-14" : ""}`}
+                                style={{ width: box.w ? `${stripWidth * zoom}px` : "100%" }}
+                            >
                                 {pages.map((name, i) => (
                                     <div
                                         key={name}
                                         ref={(el) => {
                                             slots.current[i] = el;
                                         }}
-                                        style={{ aspectRatio: ratios[i] ? String(ratios[i]) : "2 / 3" }}
+                                        style={{ aspectRatio: String(ratios[i] ?? (isPdf ? shape : 2 / 3)) }}
                                         className="w-full"
                                     >
                                         {broken.has(i) ? (
                                             <p className="pt-8 text-center text-[13px] text-white/60">Page {i + 1} couldn't be loaded</p>
                                         ) : (
-                                            <img
-                                                src={bookUrl(book.id, name)}
-                                                alt={`Page ${i + 1} of ${total}`}
-                                                loading="lazy"
-                                                draggable={false}
-                                                onLoad={(e) => {
-                                                    const { naturalWidth: w, naturalHeight: h } = e.currentTarget;
+                                            picture(i, {
+                                                className: "block w-full",
+                                                onSize: (w, h) => {
                                                     if (w && h) setRatios((r) => (r[i] ? r : { ...r, [i]: w / h }));
-                                                }}
-                                                onError={() => markBroken(i)}
-                                                className="block w-full"
-                                            />
+                                                },
+                                            })
                                         )}
                                     </div>
                                 ))}
@@ -408,33 +514,19 @@ export function ComicReader({ book, start, onClose }: { book: Book; start: unkno
                                                 Page {i + 1} couldn't be loaded
                                             </p>
                                         ) : (
-                                            <img
-                                                key={i}
-                                                src={bookUrl(book.id, pages[i])}
-                                                alt={`Page ${i + 1} of ${total}`}
-                                                draggable={false}
-                                                onError={() => markBroken(i)}
-                                                className="block max-w-none shrink-0"
-                                                style={spreadStyle}
-                                            />
+                                            picture(i, { className: "block max-w-none shrink-0", style: spreadStyle })
                                         ),
                                     )}
                                 </div>
                             ) : broken.has(page) ? (
                                 <p className="m-auto text-[13px] text-white/60">This page couldn't be loaded</p>
                             ) : (
-                                <img
-                                    key={page}
-                                    src={bookUrl(book.id, pages[page])}
-                                    alt={`Page ${page + 1} of ${total}`}
-                                    draggable={false}
-                                    onLoad={(e) =>
-                                        setNatural({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })
-                                    }
-                                    onError={() => markBroken(page)}
-                                    className="m-auto block max-w-none shrink-0"
-                                    style={{ width: width ? `${width}px` : undefined, height: "auto", visibility: width ? "visible" : "hidden" }}
-                                />
+                                picture(page, {
+                                    key: isPdf ? "page" : page,
+                                    className: "m-auto block max-w-none shrink-0",
+                                    style: { width: width ? `${width}px` : undefined, height: "auto", visibility: width ? "visible" : "hidden" },
+                                    onSize: (w, h) => setNatural({ w, h }),
+                                })
                             )
                         ) : null}
                     </div>
@@ -444,10 +536,20 @@ export function ComicReader({ book, start, onClose }: { book: Book; start: unkno
                             <ArrowLeft size={18} />
                         </IconButton>
                         <div className="min-w-0 flex-1 truncate px-2 text-center text-[13px] text-white/80">{book.title}</div>
+                        {isPdf ? (
+                            <>
+                                <IconButton neutral label="Contents and bookmarks" onClick={() => setPanel(true)}>
+                                    <List size={17} />
+                                </IconButton>
+                                <IconButton neutral label="Add bookmark" onClick={addMark}>
+                                    <SwapIcon showSecond={marked} first={<BookmarkIcon size={17} />} second={<Check size={17} className="text-[#f5a524]" />} />
+                                </IconButton>
+                            </>
+                        ) : null}
                         <IconButton
                             neutral
                             label={`${modeLabel}. Change view`}
-                            onClick={() => updateSettings({ comic: { mode: nextMode[mode] } })}
+                            onClick={() => setView({ mode: nextMode[mode] })}
                         >
                             {mode === "page" ? <RectangleVertical size={17} /> : mode === "spread" ? <BookOpen size={17} /> : <GalleryVertical size={17} />}
                         </IconButton>
@@ -455,22 +557,27 @@ export function ComicReader({ book, start, onClose }: { book: Book; start: unkno
                             <IconButton
                                 neutral
                                 label={fit === "width" ? "Fit whole page" : "Fit width"}
-                                onClick={() => updateSettings({ comic: { fit: fit === "width" ? "page" : "width" } })}
+                                onClick={() => setView({ fit: fit === "width" ? "page" : "width" })}
                             >
                                 {fit === "width" ? <Maximize2 size={17} /> : <MoveHorizontal size={17} />}
                             </IconButton>
                         )}
-                        {strip ? null : (
+                        {strip || isPdf ? null : (
                             <IconButton neutral label={rtl ? "Reading right to left" : "Reading left to right"} active={rtl} onClick={toggleRtl}>
                                 <ArrowLeftRight size={17} />
                             </IconButton>
                         )}
-                        <IconButton neutral label="Zoom out" onClick={() => setZoom((z) => clamp(z / 1.25, 1, MAX_ZOOM))}>
-                            <ZoomOut size={17} />
-                        </IconButton>
-                        <IconButton neutral label="Zoom in" onClick={() => setZoom((z) => clamp(z * 1.25, 1, MAX_ZOOM))}>
-                            <ZoomIn size={17} />
-                        </IconButton>
+                        {/* A phone has no room for these, and pinching does the same */}
+                        {isPdf && narrow ? null : (
+                            <>
+                                <IconButton neutral label="Zoom out" onClick={() => setZoom((z) => clamp(z / 1.25, 1, MAX_ZOOM))}>
+                                    <ZoomOut size={17} />
+                                </IconButton>
+                                <IconButton neutral label="Zoom in" onClick={() => setZoom((z) => clamp(z * 1.25, 1, MAX_ZOOM))}>
+                                    <ZoomIn size={17} />
+                                </IconButton>
+                            </>
+                        )}
                     </div>
 
                     <div className={`${barClass} bottom-0 h-11 gap-3 px-4 ${chrome ? "" : "translate-y-full"}`} style={{ bottom: "env(safe-area-inset-bottom)" }}>
@@ -484,7 +591,7 @@ export function ComicReader({ book, start, onClose }: { book: Book; start: unkno
                             className="h-1 flex-1 cursor-pointer"
                             style={{ direction: rtl && !strip ? "rtl" : "ltr", accentColor: "#f5a524" }}
                         />
-                        <span className="w-16 text-right font-mono text-xs text-white/70">
+                        <span className="min-w-16 whitespace-nowrap text-right font-mono text-xs text-white/70">
                             {pageLabel} / {total}
                         </span>
                     </div>
@@ -494,6 +601,22 @@ export function ComicReader({ book, start, onClose }: { book: Book; start: unkno
                             {pageLabel} / {total}
                         </div>
                     ) : null}
+                    <AnimatePresence>
+                        {panel ? (
+                            <PdfPanel
+                                key="panel"
+                                outline={outline}
+                                marks={marks}
+                                page={page}
+                                onJump={(p) => {
+                                    setPanel(false);
+                                    jump(p);
+                                }}
+                                onRemove={removeMark}
+                                onClose={() => setPanel(false)}
+                            />
+                        ) : null}
+                    </AnimatePresence>
                 </>
             )}
         </div>

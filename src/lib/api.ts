@@ -1,6 +1,6 @@
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 
-export type Kind = "epub" | "cbz";
+export type Kind = "epub" | "cbz" | "pdf";
 export type Status = "reading" | "planned" | "completed" | "onHold" | "dropped";
 
 export interface Book {
@@ -92,6 +92,7 @@ export interface EpubPosition {
     left?: number;
 }
 
+/** Where the reader stopped in a comic or a PDF, counting pages from 0 */
 export interface ComicPosition {
     page: number;
 }
@@ -131,7 +132,10 @@ export function bookPathFromUrl(id: string, url: string): string | null {
 
 export const api = {
     library: () => invoke<Library>("list_library"),
-    importBooks: (paths: string[]) => invoke<ImportResult[]>("import_books", { paths }),
+    /** `names` are the files' own names, for paths that don't carry them */
+    importBooks: (paths: string[], names?: (string | null)[]) => invoke<ImportResult[]>("import_books", { paths, names }),
+    finishPdf: (id: string, pages: number, title: string | null, author: string | null, cover: number[] | null) =>
+        invoke<void>("finish_pdf", { id, pages, title, author, cover }),
     removeBook: (id: string) => invoke<void>("remove_book", { id }),
     setStatus: (id: string, status: Status) => invoke<void>("set_status", { id, status }),
     setRtl: (id: string, rtl: boolean) => invoke<void>("set_rtl", { id, rtl }),

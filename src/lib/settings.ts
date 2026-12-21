@@ -24,6 +24,8 @@ export interface Settings {
         /** page: one at a time. spread: two side by side when the window is wide. scroll: all pages in one long strip. */
         mode: "page" | "spread" | "scroll";
     };
+    /** The same choices for PDFs, which start as one long scroll */
+    pdf: Settings["comic"];
     /** Phones: turn pages with the volume buttons while a book is open */
     volumeKeys: boolean;
     libraryView: "list" | "grid";
@@ -35,6 +37,7 @@ export const DEFAULT_SETTINGS: Settings = {
     theme: "system",
     reader: { mode: "paged", fontFamily: "serif", fontSize: 18, lineHeight: 1.7, margin: 28, theme: "auto", notes: null },
     comic: { fit: "width", mode: "page" },
+    pdf: { fit: "width", mode: "scroll" },
     volumeKeys: true,
     libraryView: "grid",
     watchFolder: null,
@@ -55,6 +58,7 @@ function merge(base: Settings, saved: unknown): Settings {
         theme: s.theme ?? base.theme,
         reader: { ...base.reader, ...(s.reader ?? {}) },
         comic: { ...base.comic, ...(s.comic ?? {}) },
+        pdf: { ...base.pdf, ...(s.pdf ?? {}) },
         volumeKeys: s.volumeKeys ?? base.volumeKeys,
         libraryView: s.libraryView ?? base.libraryView,
         watchFolder: s.watchFolder === undefined ? base.watchFolder : s.watchFolder,
@@ -96,6 +100,7 @@ export function updateSettings(patch: {
     theme?: AppTheme;
     reader?: Partial<Settings["reader"]>;
     comic?: Partial<Settings["comic"]>;
+    pdf?: Partial<Settings["pdf"]>;
     volumeKeys?: boolean;
     libraryView?: Settings["libraryView"];
     watchFolder?: string | null;
@@ -104,6 +109,7 @@ export function updateSettings(patch: {
         theme: patch.theme ?? current.theme,
         reader: { ...current.reader, ...patch.reader },
         comic: { ...current.comic, ...patch.comic },
+        pdf: { ...current.pdf, ...patch.pdf },
         volumeKeys: patch.volumeKeys ?? current.volumeKeys,
         libraryView: patch.libraryView ?? current.libraryView,
         watchFolder: patch.watchFolder === undefined ? current.watchFolder : patch.watchFolder,

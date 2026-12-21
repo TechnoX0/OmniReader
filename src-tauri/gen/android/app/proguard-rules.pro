@@ -19,8 +19,11 @@
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
-# The page calls these through window.OmniInstaller, window.OmniVolume and window.OmniSelection; the
-# release build must not rename or drop them
+# The page calls these through window.OmniInstaller, window.OmniVolume, window.OmniSelection and
+# window.OmniFiles; the release build must not rename or drop them
+-keepclassmembers class com.meroy.omnireader.FileNames {
+    @android.webkit.JavascriptInterface <methods>;
+}
 -keepclassmembers class com.meroy.omnireader.SelectionMenu {
     @android.webkit.JavascriptInterface <methods>;
 }

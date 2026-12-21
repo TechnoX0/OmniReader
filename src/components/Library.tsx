@@ -19,7 +19,7 @@ const GLIDE_LIMIT = 60;
 function progressLabel(b: Book): string {
     if (b.status === "completed") return "done";
     if (!b.lastRead) return "new";
-    if (b.kind === "cbz" && b.pages) {
+    if (b.kind !== "epub" && b.pages) {
         const pos = b.position as ComicPosition | null;
         return `${(pos?.page ?? 0) + 1}/${b.pages}`;
     }
@@ -58,7 +58,7 @@ export function Library({
         const q = query.trim().toLowerCase();
         const list = books.filter(
             (b) =>
-                (type === "all" || b.kind === type) &&
+                (type === "all" || (type === "cbz") === (b.kind === "cbz")) &&
                 (status === "all" || b.status === status) &&
                 (!q || b.title.toLowerCase().includes(q) || b.author.toLowerCase().includes(q)),
         );
@@ -184,7 +184,7 @@ export function Library({
                                                 <span className="block truncate text-[15px]">{b.title}</span>
                                                 <span className="block truncate text-xs text-faint">
                                                     {b.author || "Unknown author"}
-                                                    <span className="sm:hidden"> · {b.kind === "epub" ? "book" : "comic"}</span>
+                                                    <span className="sm:hidden"> · {b.kind === "cbz" ? "comic" : b.kind === "pdf" ? "PDF" : "book"}</span>
                                                 </span>
                                             </span>
                                             <span className="hidden w-24 text-xs text-muted-foreground sm:block">{STATUS_LABEL[b.status]}</span>

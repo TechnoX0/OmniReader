@@ -33,7 +33,12 @@ fn serve(app: &tauri::AppHandle, uri_path: &str) -> Result<(Vec<u8>, &'static st
         return Ok((bytes, archive::mime_for(&rest)));
     }
 
-    let (file, _) = store.book_file(&first).map_err(not_found)?;
+    let (file, kind) = store.book_file(&first).map_err(not_found)?;
+    // A PDF is one file, handed over whole for the app to draw
+    if kind == store::Kind::Pdf {
+        let bytes = std::fs::read(file).map_err(|e| not_found(e.to_string()))?;
+        return Ok((bytes, "application/pdf"));
+    }
     let mut zip = archive::open_zip(&file).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
     let bytes = archive::read_entry(&mut zip, &rest).map_err(not_found)?;
     Ok((bytes, archive::mime_for(&rest)))
@@ -85,6 +90,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::list_library,
             commands::import_books,
+            commands::finish_pdf,
             commands::remove_book,
             commands::set_status,
             commands::set_rtl,

@@ -15,7 +15,7 @@ const percent = (b: Book) => Math.round(b.progress * 100);
 
 /** "page 84 of 221", when the reader has worked it out */
 function pageOf(b: Book): string | null {
-    if (b.kind === "cbz") {
+    if (b.kind !== "epub") {
         const page = (b.position as ComicPosition | null)?.page;
         return b.pages ? `page ${(page ?? 0) + 1} of ${b.pages}` : null;
     }
@@ -47,7 +47,7 @@ function ShelfItem({ book, index, onOpen }: { book: Book; index: number; onOpen:
                     <>
                         <ProgressBar value={book.progress} className="mt-2.5 h-[3px]" />
                         <span className="mt-1.5 block truncate font-mono text-xs text-muted-foreground">
-                            {book.kind === "cbz" ? pageOf(book) : `${percent(book)}%${left ? ` · ${left} left` : ""}`}
+                            {book.kind === "epub" ? `${percent(book)}%${left ? ` · ${left} left` : ""}` : pageOf(book)}
                         </span>
                     </>
                 ) : null}
@@ -202,7 +202,7 @@ export function Reading({
                     <FileUp size={28} className="mx-auto text-faint" />
                     <h2 className="mt-4 font-serif text-2xl">Add your first book</h2>
                     <p className="mx-auto mt-2 max-w-sm text-[13px] leading-relaxed text-muted-foreground">
-                        Pick EPUB books and CBZ comics{onAndroid() ? "" : ", or drop them onto this window"}. They're copied into the
+                        Pick EPUB or PDF books and CBZ comics{onAndroid() ? "" : ", or drop them onto this window"}. They're copied into the
                         app, so they keep working even if you move the originals.
                     </p>
                     <div className="mt-5 flex justify-center">

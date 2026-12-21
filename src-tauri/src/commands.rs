@@ -57,6 +57,9 @@ fn sniff(path: &Path) -> Result<Kind, String> {
         .and_then(|mut f| f.read(&mut head))
         .map_err(|e| format!("Couldn't read the file: {e}"))?;
     let head = &head[..n];
+    if head.starts_with(b"%PDF") {
+        return Ok(Kind::Pdf);
+    }
     if head.starts_with(b"Rar!") {
         // A CBR becomes a CBZ in place, then is read like any other comic
         crate::rar::to_cbz(path)?;
@@ -66,7 +69,7 @@ fn sniff(path: &Path) -> Result<Kind, String> {
         return Err("7z comics (CB7) aren't supported yet. Convert the file to CBZ first.".into());
     }
     if !head.starts_with(b"PK") {
-        return Err("This isn't an EPUB or CBZ file".into());
+        return Err("This isn't an EPUB, PDF or CBZ file".into());
     }
     let mut zip = open_zip(path)?;
     if zip.index_for_name("META-INF/container.xml").is_some() {
@@ -78,7 +81,8 @@ fn sniff(path: &Path) -> Result<Kind, String> {
     Err("This archive has no book text or comic pages".into())
 }
 
-fn import_one(app: &AppHandle, store: &Store, raw: &str) -> Result<(Book, bool), String> {
+/// `name` is the file's own name, where the path doesn't carry it (Android content links)
+fn import_one(app: &AppHandle, store: &Store, raw: &str, name: Option<&str>) -> Result<(Book, bool), String> {
     let file_path: FilePath = raw.parse().map_err(|_| "That file path isn't valid".to_string())?;
     let mut options = OpenOptions::new();
     options.read(true);
@@ -112,31 +116,32 @@ fn import_one(app: &AppHandle, store: &Store, raw: &str) -> Result<(Book, bool),
 
     let result = (|| -> Result<Book, String> {
         let kind = sniff(&tmp)?;
-        let mut zip = open_zip(&tmp)?;
         let id = uuid::Uuid::new_v4().to_string();
-        let fallback_title = name_hint(raw);
+        let fallback_title = name_hint(name.filter(|n| !n.is_empty()).unwrap_or(raw));
 
-        let (title, author, cover_entry, pages, rtl) = match kind {
-            Kind::Epub => {
+        let (title, author, cover, pages, rtl) = if kind == Kind::Pdf {
+            // The app reads a PDF's title, page count and cover itself, then calls finish_pdf
+            (None, None, None, None, false)
+        } else {
+            let mut zip = open_zip(&tmp)?;
+            let (title, author, cover_entry, pages, rtl) = if kind == Kind::Epub {
                 let p = epub::parse(&mut zip)?;
                 (p.title, p.author, p.cover, None, false)
-            }
-            Kind::Cbz => {
+            } else {
                 let p = comic::parse(&mut zip)?;
                 let first = p.pages.first().cloned();
                 (p.title, p.author, first, Some(p.pages.len() as u32), p.rtl)
-            }
+            };
+            // A missing cover is not worth failing the import for
+            let cover = cover_entry.and_then(|entry| {
+                let bytes = read_entry(&mut zip, &entry).ok()?;
+                let ext = entry.rsplit('.').next().unwrap_or("jpg").to_ascii_lowercase();
+                let name = format!("{id}.{ext}");
+                fs::write(store.covers_dir().join(&name), bytes).ok()?;
+                Some(name)
+            });
+            (title, author, cover, pages, rtl)
         };
-
-        // A missing cover is not worth failing the import for
-        let cover = cover_entry.and_then(|entry| {
-            let bytes = read_entry(&mut zip, &entry).ok()?;
-            let ext = entry.rsplit('.').next().unwrap_or("jpg").to_ascii_lowercase();
-            let name = format!("{id}.{ext}");
-            fs::write(store.covers_dir().join(&name), bytes).ok()?;
-            Some(name)
-        });
-        drop(zip);
 
         let file = format!("{id}.{}", kind.extension());
         fs::rename(&tmp, store.books_dir().join(&file))
@@ -180,10 +185,17 @@ pub fn list_library(store: State<'_, Store>) -> LibraryData {
 }
 
 #[tauri::command(async)]
-pub fn import_books(app: AppHandle, store: State<'_, Store>, paths: Vec<String>) -> Vec<ImportResult> {
+pub fn import_books(
+    app: AppHandle,
+    store: State<'_, Store>,
+    paths: Vec<String>,
+    names: Option<Vec<Option<String>>>,
+) -> Vec<ImportResult> {
+    let names = names.unwrap_or_default();
     paths
         .into_iter()
-        .map(|source| match import_one(&app, &store, &source) {
+        .enumerate()
+        .map(|(i, source)| match import_one(&app, &store, &source, names.get(i).and_then(|n| n.as_deref())) {
             Ok((book, duplicate)) => ImportResult {
                 source,
                 status: if duplicate { "duplicate" } else { "imported" },
@@ -193,6 +205,39 @@ pub fn import_books(app: AppHandle, store: State<'_, Store>, paths: Vec<String>)
             Err(error) => ImportResult { source, status: "error", book: None, error: Some(error) },
         })
         .collect()
+}
+
+/// What the app worked out from a PDF after it was added: how long it is, what it is called and
+/// what its first page looks like
+#[tauri::command]
+pub fn finish_pdf(
+    store: State<'_, Store>,
+    id: String,
+    pages: u32,
+    title: Option<String>,
+    author: Option<String>,
+    cover: Option<Vec<u8>>,
+) -> Result<(), String> {
+    let mut data = store.lock();
+    let book = data.books.iter_mut().find(|b| b.id == id).ok_or("That book isn't in your library")?;
+    if book.kind != Kind::Pdf {
+        return Err("That book isn't a PDF".into());
+    }
+    book.pages = Some(pages);
+    if let Some(title) = title.filter(|t| !t.trim().is_empty()) {
+        book.title = title.trim().to_string();
+    }
+    if let Some(author) = author.filter(|a| !a.trim().is_empty()) {
+        book.author = author.trim().to_string();
+    }
+    // Only a small JPEG is taken as a cover
+    if let Some(bytes) = cover.filter(|b| b.starts_with(&[0xFF, 0xD8]) && b.len() < 2_000_000) {
+        let name = format!("{}.jpg", book.id);
+        if fs::write(store.covers_dir().join(&name), bytes).is_ok() {
+            book.cover = Some(name);
+        }
+    }
+    store.save(&data)
 }
 
 #[tauri::command]
@@ -393,7 +438,7 @@ pub fn scan_folder(app: AppHandle, store: State<'_, Store>, path: String) -> Res
             } else if p
                 .extension()
                 .and_then(|e| e.to_str())
-                .map(|e| matches!(e.to_ascii_lowercase().as_str(), "epub" | "cbz" | "cbr"))
+                .map(|e| matches!(e.to_ascii_lowercase().as_str(), "epub" | "cbz" | "cbr" | "pdf"))
                 .unwrap_or(false)
             {
                 let modified = meta.modified().ok().and_then(|m| m.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs()).unwrap_or(0);
@@ -411,7 +456,7 @@ pub fn scan_folder(app: AppHandle, store: State<'_, Store>, path: String) -> Res
             continue;
         }
         let source = file.to_string_lossy().into_owned();
-        let result = match import_one(&app, &store, &source) {
+        let result = match import_one(&app, &store, &source, None) {
             Ok((book, true)) => ImportResult { source, status: "duplicate", book: Some(book), error: None },
             Ok((book, false)) => ImportResult { source, status: "imported", book: Some(book), error: None },
             Err(error) => ImportResult { source, status: "error", book: None, error: Some(error) },

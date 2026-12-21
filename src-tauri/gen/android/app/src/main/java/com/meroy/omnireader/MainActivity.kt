@@ -1,6 +1,8 @@
 package com.meroy.omnireader
 
+import android.net.Uri
 import android.os.Bundle
+import android.provider.OpenableColumns
 import android.view.ActionMode
 import android.view.KeyEvent
 import android.view.View
@@ -45,6 +47,21 @@ class SelectionMenu(private val activity: MainActivity) {
   }
 }
 
+/**
+ * A picked file arrives as a content link that doesn't say what the file is called, so the page asks for
+ * its name (`window.OmniFiles.name(link)`) to use as the title of books that don't carry one.
+ */
+class FileNames(private val activity: MainActivity) {
+  @JavascriptInterface
+  fun name(uri: String): String? = try {
+    activity.contentResolver
+      .query(Uri.parse(uri), arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+      ?.use { if (it.moveToFirst()) it.getString(0) else null }
+  } catch (e: Exception) {
+    null
+  }
+}
+
 class MainActivity : TauriActivity() {
   private val volume = VolumeKeys()
   private var page: WebView? = null
@@ -74,6 +91,7 @@ class MainActivity : TauriActivity() {
     page = webView
     webView.addJavascriptInterface(volume, "OmniVolume")
     webView.addJavascriptInterface(selection, "OmniSelection")
+    webView.addJavascriptInterface(FileNames(this), "OmniFiles")
     webView.addJavascriptInterface(AppInstaller(this, webView), "OmniInstaller")
   }
 

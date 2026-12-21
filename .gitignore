@@ -1,5 +1,7 @@
 node_modules
 dist
+# copied from pdfjs-dist by the build
+public/pdfjs
 *.local
 .DS_Store
 src-tauri/target
