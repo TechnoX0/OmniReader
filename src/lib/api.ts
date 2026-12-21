@@ -81,6 +81,15 @@ export interface EpubPosition {
     frac: number;
     /** Only when opening at a highlight: the characters of the chapter to bring into view */
     range?: { start: number; end: number };
+    // What the home screen shows about where you stopped
+    chapter?: string;
+    /** The first words of the page */
+    excerpt?: string;
+    /** Screen page and how many there are, estimated for the window it was read in */
+    page?: number;
+    pages?: number;
+    /** Characters of the book still to read */
+    left?: number;
 }
 
 export interface ComicPosition {

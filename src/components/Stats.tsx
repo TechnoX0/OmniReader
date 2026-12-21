@@ -1,6 +1,8 @@
 import { useMemo } from "react";
+import { ArrowLeft } from "lucide-react";
 import type { Library } from "@/lib/api";
-import { PageTitle } from "./ui";
+import { Odometer, useCascade } from "./motion";
+import { IconButton, PageTitle } from "./ui";
 
 const pad = (n: number) => String(n).padStart(2, "0");
 const dayKey = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -48,13 +50,16 @@ export function streaks(days: Record<string, number>, today = new Date()): { cur
 function Figure({ value, label }: { value: string; label: string }) {
     return (
         <div className="border-t border-hairline py-4">
-            <div className="font-serif text-[28px] leading-none">{value}</div>
+            <div className="font-serif text-[28px] leading-none">
+                <Odometer text={value} />
+            </div>
             <div className="mt-2 text-xs text-faint">{label}</div>
         </div>
     );
 }
 
-export function Stats({ data }: { data: Library }) {
+export function Stats({ data, onBack }: { data: Library; onBack?: () => void }) {
+    const cascade = useCascade();
     const stats = useMemo(() => {
         const today = new Date();
         const days = data.readingDays;
@@ -82,8 +87,15 @@ export function Stats({ data }: { data: Library }) {
     const tallest = Math.max(60, ...stats.recent.map((d) => d.seconds));
 
     return (
-        <div className="page-in mx-auto max-w-3xl px-5 py-6 md:px-8 md:py-8">
-            <PageTitle title="Stats" sub="Time counts while a book is open and you're reading" />
+        <div ref={cascade} className="mx-auto max-w-3xl px-5 py-4 md:px-10 md:py-7">
+            <div className="flex items-start gap-2">
+                {onBack ? (
+                    <IconButton label="Back to settings" onClick={onBack} className="-ml-2">
+                        <ArrowLeft size={18} />
+                    </IconButton>
+                ) : null}
+                <PageTitle title="Stats" sub="Time counts while a book is open and you're reading" />
+            </div>
 
             <div className="mt-6 grid grid-cols-2 gap-x-6 sm:grid-cols-3">
                 <Figure value={duration(stats.today)} label="Today" />
@@ -97,11 +109,15 @@ export function Stats({ data }: { data: Library }) {
             <section className="mt-8 border-t border-hairline pt-5">
                 <h2 className="mb-4 text-xs text-faint">Last 14 days</h2>
                 <div className="flex h-28 items-end gap-1.5" role="img" aria-label="Minutes read per day over the last 14 days">
-                    {stats.recent.map((d) => (
+                    {stats.recent.map((d, i) => (
                         <div key={d.key} className="flex h-full flex-1 flex-col items-center justify-end gap-1.5" title={`${d.key}: ${duration(d.seconds)}`}>
                             <div
-                                className="w-full rounded-sm bg-foreground/70"
-                                style={{ height: `${d.seconds ? Math.max(4, (d.seconds / tallest) * 100) : 0}%`, minHeight: d.seconds ? 3 : 0 }}
+                                className="grow-y w-full rounded-sm bg-primary"
+                                style={{
+                                    height: `${d.seconds ? Math.max(4, (d.seconds / tallest) * 100) : 0}%`,
+                                    minHeight: d.seconds ? 3 : 0,
+                                    animationDelay: `${150 + i * 30}ms`,
+                                }}
                             />
                             <span className="text-[10px] text-faint">{d.label.slice(0, 2)}</span>
                         </div>

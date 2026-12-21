@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowLeft, ArrowLeftRight, BookOpen, GalleryVertical, Maximize2, MoveHorizontal, RectangleVertical, ZoomIn, ZoomOut } from "lucide-react";
 import { api, bookUrl, errorMessage, type Book, type ComicPosition } from "@/lib/api";
 import { updateSettings, useSettings } from "@/lib/settings";
+import { useBackButton } from "@/lib/back";
 import { useReadingTime } from "@/lib/readingTime";
 import { useVolumeKeys } from "@/lib/volume";
 import { IconButton } from "./ui";
@@ -245,6 +246,8 @@ export function ComicReader({ book, start, onClose }: { book: Book; start: unkno
         return () => window.removeEventListener("keydown", handler);
     }, []);
 
+    useBackButton(true, close);
+
     // ---- mouse and touch ------------------------------------------------------------
     const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
         if (e.pointerType !== "mouse" || e.button !== 0) return;
@@ -328,7 +331,7 @@ export function ComicReader({ book, start, onClose }: { book: Book; start: unkno
     const nextMode = { page: "spread", spread: "scroll", scroll: "page" } as const;
     const markBroken = (i: number) => setBroken((b) => new Set(b).add(i));
 
-    const barClass = `absolute inset-x-0 z-10 flex items-center gap-1 bg-black/80 px-2 text-white transition-opacity duration-150 ${
+    const barClass = `absolute inset-x-0 z-10 flex items-center gap-1 bg-black/80 px-2 text-white transition-[opacity,translate] duration-300 ease-out-soft ${
         chrome ? "opacity-100" : "pointer-events-none opacity-0"
     }`;
 
@@ -436,7 +439,7 @@ export function ComicReader({ book, start, onClose }: { book: Book; start: unkno
                         ) : null}
                     </div>
 
-                    <div className={`${barClass} top-0 h-12`} style={{ top: "env(safe-area-inset-top)" }}>
+                    <div className={`${barClass} top-0 h-12 ${chrome ? "" : "-translate-y-full"}`} style={{ top: "env(safe-area-inset-top)" }}>
                         <IconButton neutral label="Back to library" onClick={close}>
                             <ArrowLeft size={18} />
                         </IconButton>
@@ -470,7 +473,7 @@ export function ComicReader({ book, start, onClose }: { book: Book; start: unkno
                         </IconButton>
                     </div>
 
-                    <div className={`${barClass} bottom-0 h-11 gap-3 px-4`} style={{ bottom: "env(safe-area-inset-bottom)" }}>
+                    <div className={`${barClass} bottom-0 h-11 gap-3 px-4 ${chrome ? "" : "translate-y-full"}`} style={{ bottom: "env(safe-area-inset-bottom)" }}>
                         <input
                             type="range"
                             min={1}

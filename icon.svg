@@ -2,4 +2,5 @@
   <rect width="1024" height="1024" rx="230" fill="#0b0b0c"/>
   <path d="M512 290c-70-52-165-72-262-62v500c97-10 192 10 262 62 70-52 165-72 262-62V228c-97-10-192 10-262 62z" fill="#f5a524"/>
   <path d="M512 290v500" stroke="#0b0b0c" stroke-width="30" stroke-linecap="round"/>
+  <path d="M606 190h104v330l-52-46-52 46z" fill="#f4f4f5" stroke="#0b0b0c" stroke-width="28" stroke-linejoin="round"/>
 </svg>

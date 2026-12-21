@@ -58,7 +58,7 @@ export function UpdateRunner() {
     return (
         <div
             role="status"
-            className="page-in fixed bottom-4 right-4 z-50 w-[min(340px,calc(100vw-2rem))] rounded-xl border border-hairline bg-background p-4 shadow-lg"
+            className="animate-swap fixed bottom-4 right-4 z-50 w-[min(340px,calc(100vw-2rem))] rounded-xl border border-hairline bg-background p-4 shadow-lg"
             style={{ marginBottom: "env(safe-area-inset-bottom)" }}
         >
             <div className="flex items-start justify-between gap-3">

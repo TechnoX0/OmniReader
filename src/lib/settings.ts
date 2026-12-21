@@ -16,6 +16,8 @@ export interface Settings {
         /** Side margin in px */
         margin: number;
         theme: ReaderThemeChoice;
+        /** The notes column beside the page on wide windows; null until you choose */
+        notes: boolean | null;
     };
     comic: {
         fit: "width" | "page";
@@ -31,18 +33,18 @@ export interface Settings {
 
 export const DEFAULT_SETTINGS: Settings = {
     theme: "system",
-    reader: { mode: "paged", fontFamily: "serif", fontSize: 18, lineHeight: 1.7, margin: 28, theme: "auto" },
+    reader: { mode: "paged", fontFamily: "serif", fontSize: 18, lineHeight: 1.7, margin: 28, theme: "auto", notes: null },
     comic: { fit: "width", mode: "page" },
     volumeKeys: true,
-    libraryView: "list",
+    libraryView: "grid",
     watchFolder: null,
 };
 
-export const READER_THEMES: Record<ReaderTheme, { bg: string; fg: string; muted: string; link: string; label: string }> = {
-    light: { bg: "#faf8f4", fg: "#1a1917", muted: "#716d64", link: "#9a4a07", label: "Paper" },
-    sepia: { bg: "#f2e8d0", fg: "#40301f", muted: "#7a6648", link: "#8a4510", label: "Sepia" },
-    dark: { bg: "#141413", fg: "#e6e2d9", muted: "#8f8b82", link: "#f5a524", label: "Dark" },
-    black: { bg: "#000000", fg: "#cdcac2", muted: "#7d7a72", link: "#f5a524", label: "Black" },
+export const READER_THEMES: Record<ReaderTheme, { bg: string; card: string; fg: string; muted: string; link: string; label: string }> = {
+    light: { bg: "#faf8f4", card: "#f1ede4", fg: "#1a1917", muted: "#66615a", link: "#9a4a07", label: "Paper" },
+    sepia: { bg: "#f2e8d0", card: "#e9ddc0", fg: "#40301f", muted: "#7a6648", link: "#8a4510", label: "Sepia" },
+    dark: { bg: "#0f0f0e", card: "#191815", fg: "#ece7dc", muted: "#9d978c", link: "#f5a524", label: "Dark" },
+    black: { bg: "#000000", card: "#131312", fg: "#cdcac2", muted: "#7d7a72", link: "#f5a524", label: "Black" },
 };
 
 const KEY = "omnireader.settings.v1";

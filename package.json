@@ -12,8 +12,8 @@
         "set-version": "node scripts/set-version.mjs",
         "android:dev": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/android.ps1 dev",
         "android:release": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/android.ps1 release",
-    "android:keystore": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/android-keystore.ps1",
-    "android:build": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/android.ps1 build"
+        "android:keystore": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/android-keystore.ps1",
+        "android:build": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/android.ps1 build"
     },
     "dependencies": {
         "@fontsource-variable/geist": "^5.3.0",
@@ -26,6 +26,7 @@
         "@tauri-apps/plugin-updater": "2.12.0",
         "clsx": "^2.1.1",
         "lucide-react": "^0.575.0",
+        "motion": "^14.14.0",
         "react": "^19.1.0",
         "react-dom": "^19.1.0"
     },

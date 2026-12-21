@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { ChevronRight } from "lucide-react";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { readTextFile, writeTextFile } from "@tauri-apps/plugin-fs";
 import { api, errorMessage } from "@/lib/api";
@@ -11,7 +12,9 @@ import {
     onAndroid,
     type AvailableUpdate,
 } from "@/lib/update";
-import { Chip, GhostButton, PageTitle, PrimaryButton } from "./ui";
+import { pressPoint, revealTheme } from "@/lib/motion";
+import { Segmented, useCascade, useNarrow } from "./motion";
+import { GhostButton, PageTitle, PrimaryButton } from "./ui";
 
 const onPhone = onAndroid;
 
@@ -24,8 +27,10 @@ function Section({ title, children }: { title: string; children: React.ReactNode
     );
 }
 
-export function Settings({ onChanged }: { onChanged: () => void }) {
+export function Settings({ onChanged, onStats }: { onChanged: () => void; onStats: () => void }) {
     const settings = useSettings();
+    const narrow = useNarrow();
+    const cascade = useCascade();
     const [message, setMessage] = useState<string | null>(null);
     const [version, setVersion] = useState("");
     const [checking, setChecking] = useState(false);
@@ -144,17 +149,25 @@ export function Settings({ onChanged }: { onChanged: () => void }) {
     ];
 
     return (
-        <div className="page-in mx-auto max-w-3xl px-5 py-6 md:px-8 md:py-8">
+        <div className="mx-auto max-w-3xl px-5 py-4 md:px-10 md:py-7">
             <PageTitle title="Settings" />
-            <div className="mt-6">
+            <div ref={cascade} className="mt-6">
+                {narrow ? (
+                    <section className="border-t border-hairline">
+                        <button type="button" onClick={onStats} className="press flex min-h-14 w-full items-center justify-between text-[13px]">
+                            Reading stats
+                            <ChevronRight size={16} className="text-faint" />
+                        </button>
+                    </section>
+                ) : null}
                 <Section title="Appearance">
-                    <div className="flex gap-1">
-                        {themes.map((t) => (
-                            <Chip key={t.id} active={settings.theme === t.id} onClick={() => updateSettings({ theme: t.id })}>
-                                {t.label}
-                            </Chip>
-                        ))}
-                    </div>
+                    <Segmented
+                        label="Theme"
+                        className="max-w-xs"
+                        value={settings.theme}
+                        options={themes}
+                        onChange={(theme, e) => revealTheme(() => updateSettings({ theme }), pressPoint(e))}
+                    />
                     <p className="mt-2 text-[13px] text-muted-foreground">
                         The reader has its own themes. Open a book and tap the text settings button.
                     </p>

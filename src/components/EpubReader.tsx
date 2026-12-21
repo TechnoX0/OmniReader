@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, Bookmark as BookmarkIcon, Highlighter, List, Minus, Plus, Search, Type, X } from "lucide-react";
+import { AnimatePresence, animate, motion } from "motion/react";
+import { ArrowLeft, Bookmark as BookmarkIcon, Check, Highlighter, List, Minus, PanelRight, Plus, Search, Sun, Type, X } from "lucide-react";
 import geistFont from "@fontsource-variable/geist/files/geist-latin-wght-normal.woff2?url";
 import newsreaderFont from "@fontsource-variable/newsreader/files/newsreader-latin-wght-normal.woff2?url";
 import {
@@ -21,7 +22,13 @@ import {
     rangeToOffsets,
     type SearchHit,
 } from "@/lib/epubText";
+import { useBackButton } from "@/lib/back";
+import { chapterLabel, estimate, excerptOnScreen, PAD_Y, SPREAD_AT } from "@/lib/bookMeta";
+import { easeExit, fade, pressPoint, reducedMotion, revealTheme, rowMotion, springs } from "@/lib/motion";
+import { notePage, timeFor } from "@/lib/pace";
 import { useReadingTime } from "@/lib/readingTime";
+import { useVolumeKeys } from "@/lib/volume";
+import { Segmented, SwapIcon, useNarrow } from "./motion";
 import { IconButton } from "./ui";
 
 interface Target {
@@ -62,8 +69,6 @@ const FONT_FACES = () => `
 @font-face{font-family:"Newsreader Variable";src:url("${absolute(newsreaderFont)}") format("woff2-variations");font-weight:200 800;font-display:swap}
 @font-face{font-family:"Geist Variable";src:url("${absolute(geistFont)}") format("woff2-variations");font-weight:100 900;font-display:swap}`;
 
-const PAD_Y = 20;
-
 function buildCss(r: Settings["reader"], themeId: ReaderTheme, w: number, h: number): string {
     const t = READER_THEMES[themeId];
     const paged = r.mode === "paged";
@@ -72,8 +77,9 @@ function buildCss(r: Settings["reader"], themeId: ReaderTheme, w: number, h: num
             ? `"Newsreader Variable", Georgia, "Times New Roman", serif`
             : `"Geist Variable", system-ui, -apple-system, "Segoe UI", sans-serif`;
     const pad = r.margin;
+    const column = w >= SPREAD_AT ? (w - 4 * pad) / 2 : w - 2 * pad;
     const layout = paged
-        ? `height:${h}px;padding:${PAD_Y}px ${pad}px;column-width:${Math.max(120, w - 2 * pad)}px;column-gap:${2 * pad}px;column-fill:auto;`
+        ? `height:${h}px;padding:${PAD_Y}px ${pad}px;column-width:${Math.max(120, column)}px;column-gap:${2 * pad}px;column-fill:auto;`
         : `padding:${PAD_Y}px ${pad}px 28px;`;
     return `${FONT_FACES()}
 html{background:${t.bg};font-size:${r.fontSize}px;-webkit-text-size-adjust:100%;${paged ? "overflow:hidden;" : ""}}
@@ -148,8 +154,21 @@ export function EpubReader({ book, start, onClose }: { book: Book; start: unknow
     const [frame, setFrame] = useState<{ html: string; key: number } | null>(null);
     const [frac, setFrac] = useState(initial?.frac ?? 0);
     const [pages, setPages] = useState(1);
-    const [chrome, setChrome] = useState(true);
-    const [panel, setPanel] = useState<null | "toc" | "type">(null);
+    const narrow = useNarrow();
+    /** Phones: whether the controls are showing. Wider windows always show them. */
+    const [chrome, setChrome] = useState(false);
+    const [panel, setPanel] = useState<null | "toc" | "type" | "theme">(null);
+    const [wide] = useState(() => window.matchMedia("(min-width: 1200px)").matches);
+    const notesOpen = !narrow && (r.notes ?? wide);
+    const [spread, setSpread] = useState(false);
+    /** Characters in each chapter, once they have all been counted */
+    const [lengths, setLengths] = useState<number[] | null>(null);
+    const lengthsRef = useRef(lengths);
+    lengthsRef.current = lengths;
+    const meta = useRef<Partial<EpubPosition>>({});
+    const lastTurn = useRef(0);
+    /** Which way the next chapter arrives from: 1 forward, -1 back, 0 a jump */
+    const arrive = useRef(0);
     const [tab, setTab] = useState<"contents" | "search" | "saved">("contents");
     const [marks, setMarks] = useState<Bookmark[]>([]);
     const [note, setNote] = useState<string | null>(null);
@@ -268,7 +287,22 @@ export function EpubReader({ book, start, onClose }: { book: Book; start: unknow
         const within = settingsRef.current.mode === "paged" ? (p.page + 1) / p.pages : p.frac;
         const progress = Math.min(1, (p.spine + within) / total);
         dirty.current = false;
-        await api.saveProgress(book.id, progress, { spine: p.spine, frac: p.frac } satisfies EpubPosition).catch(() => {});
+        const i = infoRef.current;
+        const el = frameRef.current;
+        const doc = el?.contentDocument;
+        // While closing, the frame can already be gone: what was worked out last still holds
+        if (i && el && doc?.body && el.clientWidth) {
+            const size = { w: el.clientWidth, h: el.clientHeight };
+            const found = lengthsRef.current && estimate(lengthsRef.current, p, size, settingsRef.current);
+            meta.current = {
+                chapter: chapterLabel(i, p.spine),
+                excerpt: excerptOnScreen(doc, size.w, size.h),
+                ...(found ? { page: found.page, pages: found.pages, left: found.left } : {}),
+            };
+        }
+        await api
+            .saveProgress(book.id, progress, { spine: p.spine, frac: p.frac, ...meta.current } satisfies EpubPosition)
+            .catch(() => {});
     }, [book.id]);
 
     const scheduleSave = useCallback(() => {
@@ -286,6 +320,28 @@ export function EpubReader({ book, start, onClose }: { book: Book; start: unknow
             if (dirty.current) save();
         };
     }, [save]);
+
+    // Count every chapter in the background, for page numbers and time left
+    useEffect(() => {
+        if (!info) return;
+        let dead = false;
+        const timer = setTimeout(async () => {
+            const counted: number[] = [];
+            for (const path of info.spine) {
+                counted.push(await chapterText(book.id, path, parseChapter).then((t) => t.length, () => 0));
+                if (dead) return;
+            }
+            setLengths(counted);
+        }, 600);
+        return () => {
+            dead = true;
+            clearTimeout(timer);
+        };
+    }, [info, book.id]);
+
+    useEffect(() => {
+        if (lengths && pos.current.ready) scheduleSave();
+    }, [lengths, scheduleSave]);
 
     const close = useCallback(async () => {
         window.clearTimeout(saveTimer.current);
@@ -319,7 +375,9 @@ export function EpubReader({ book, start, onClose }: { book: Book; start: unknow
                 // can't scroll that far and the final page sits a little off. A marker stretches the page.
                 const end = doc.querySelector<HTMLElement>(".omnireader-end");
                 if (end) end.style.left = "0px";
-                p.pages = Math.max(1, Math.round((root.scrollWidth + s.margin) / w));
+                const per = w >= SPREAD_AT ? 2 : 1;
+                const columns = Math.max(1, Math.round((root.scrollWidth + s.margin) / (w / per)));
+                p.pages = Math.ceil(columns / per);
                 if (end) end.style.left = `${p.pages * w - 1}px`;
                 let page = Math.floor(want * p.pages + 1e-6);
                 if (target?.end) page = p.pages - 1;
@@ -372,6 +430,13 @@ export function EpubReader({ book, start, onClose }: { book: Book; start: unknow
         [layout, scheduleSave],
     );
 
+    /** The new page slides in from the side you are heading to */
+    const slide = useCallback((dir: number) => {
+        const el = frameRef.current;
+        if (!el || reducedMotion()) return;
+        animate(el, { x: [28 * dir, 0], opacity: [0.2, 1] }, { x: springs.quick, opacity: fade.in });
+    }, []);
+
     const turn = useCallback(
         (dir: 1 | -1) => {
             const el = frameRef.current;
@@ -384,13 +449,22 @@ export function EpubReader({ book, start, onClose }: { book: Book; start: unknow
             setEditing(null);
             if (settingsRef.current.mode === "paged") {
                 const next = p.page + dir;
+                // Reading speed is learned from how long a page stays up before the next one
+                const now = Date.now();
+                const length = lengthsRef.current?.[p.spine];
+                if (dir > 0 && lastTurn.current && length) notePage(length / p.pages, (now - lastTurn.current) / 1000);
+                lastTurn.current = now;
                 if (next >= 0 && next < p.pages) {
                     p.page = next;
                     p.frac = next / p.pages;
                     win.scrollTo(next * el.clientWidth, 0);
                     setFrac(p.frac);
+                    slide(dir);
                     scheduleSave();
-                } else goChapter(p.spine + dir, dir > 0 ? { frac: 0 } : { end: true });
+                } else {
+                    arrive.current = dir;
+                    goChapter(p.spine + dir, dir > 0 ? { frac: 0 } : { end: true });
+                }
             } else {
                 const root = doc.documentElement;
                 const max = root.scrollHeight - root.clientHeight;
@@ -399,7 +473,7 @@ export function EpubReader({ book, start, onClose }: { book: Book; start: unknow
                 else root.scrollBy({ top: dir * root.clientHeight * 0.9, behavior: "smooth" });
             }
         },
-        [goChapter, scheduleSave, clearHit],
+        [goChapter, scheduleSave, clearHit, slide],
     );
 
     const openLink = useCallback(
@@ -457,6 +531,7 @@ export function EpubReader({ book, start, onClose }: { book: Book; start: unknow
                 break;
             case "Escape":
                 if (panel) setPanel(null);
+                else if (narrow && chrome) setChrome(false);
                 else close();
                 break;
         }
@@ -629,9 +704,11 @@ export function EpubReader({ book, start, onClose }: { book: Book; start: unknow
         if (token !== loadToken.current) return;
         layout(pending.current);
         pending.current = { frac: pos.current.frac };
+        slide(arrive.current);
+        arrive.current = 0;
         win.focus();
         scheduleSave();
-    }, [layout, scheduleSave, touchActivity]);
+    }, [layout, scheduleSave, touchActivity, slide]);
 
     // Highlights added, changed or removed
     useEffect(() => {
@@ -646,10 +723,21 @@ export function EpubReader({ book, start, onClose }: { book: Book; start: unknow
     useEffect(() => {
         const host = hostRef.current;
         if (!host) return;
-        const observer = new ResizeObserver(() => scheduleLayout());
+        const observer = new ResizeObserver(() => {
+            setSpread(host.clientWidth >= SPREAD_AT);
+            scheduleLayout();
+        });
         observer.observe(host);
         return () => observer.disconnect();
     }, [scheduleLayout]);
+
+    useVolumeKeys((direction) => turn(direction === "down" ? 1 : -1));
+
+    // Android: Back closes what is on top, then the book
+    useBackButton(true, close);
+    useBackButton(narrow && chrome, () => setChrome(false));
+    useBackButton(panel !== null, () => setPanel(null));
+    useBackButton(editing !== null, () => setEditing(null));
 
     // ---- what the toolbars show ------------------------------------------------------
     const tocSpine = useMemo(
@@ -787,332 +875,480 @@ export function EpubReader({ book, start, onClose }: { book: Book; start: unknow
 
     const fg = { color: theme.fg };
     const muted = { color: theme.muted };
+    const line = `1px solid ${theme.muted}33`;
+
+    const host = frameRef.current;
+    const found =
+        lengths && host?.clientWidth
+            ? estimate(lengths, { spine, frac, pages }, { w: host.clientWidth, h: host.clientHeight }, r)
+            : null;
+    const pageText = found
+        ? `Page ${found.page} of ${found.pages}`
+        : paged
+          ? `Page ${Math.min(pages, Math.floor(frac * pages) + 1)} of ${pages} in this chapter`
+          : "";
+    const chapterTime = found ? `${timeFor(found.chapterLeft)} left` : "";
+
+    const scrubber = (style?: React.CSSProperties) => (
+        <input
+            type="range"
+            min={0}
+            max={1000}
+            value={Math.round((scrub ?? overall) * 1000)}
+            onChange={(e) => setScrub(Number(e.target.value) / 1000)}
+            aria-label="Position in the book"
+            className="scrub block w-full"
+            style={{ "--fill": `${(scrub ?? overall) * 100}%`, "--rail": `${theme.muted}40`, ...style } as React.CSSProperties}
+        />
+    );
+
+    const sortedHighlights = [...highlights].sort((a, b) => a.spine - b.spine || a.start - b.start);
+
+    /** Highlights, notes and bookmarks of this book, as cards */
+    const saved =
+        marks.length === 0 && highlights.length === 0 ? (
+            <p className="px-1 py-3 text-[13px] leading-relaxed" style={muted}>
+                Nothing saved in this book yet. Use the bookmark button, or select some text to highlight it.
+            </p>
+        ) : (
+            <ul className="relative flex flex-col gap-2.5">
+                <AnimatePresence mode="popLayout">
+                    {sortedHighlights.map((h, i) => (
+                        <motion.li key={h.id} {...rowMotion(i)} className="relative w-full rounded-[10px]" style={{ background: theme.card }}>
+                            <button type="button" onClick={() => jumpHighlight(h)} className="w-full p-3.5 pr-9 text-left">
+                                <span className="line-clamp-4 font-serif text-[15px] leading-snug">{h.text}</span>
+                                {h.note ? (
+                                    <span className="mt-2 block text-[13px]" style={muted}>
+                                        {h.note}
+                                    </span>
+                                ) : null}
+                                <span className="mt-2 block truncate text-xs" style={muted}>
+                                    {labelFor(h.spine)}
+                                </span>
+                            </button>
+                            <IconButton neutral label="Remove highlight" onClick={() => removeHighlight(h.id)} className="absolute right-1 top-1 size-7">
+                                <X size={13} style={muted} />
+                            </IconButton>
+                        </motion.li>
+                    ))}
+                    {marks.map((m, i) => (
+                        <motion.li key={m.id} {...rowMotion(highlights.length + i)} className="relative w-full rounded-[10px]" style={{ background: theme.card }}>
+                            <button type="button" onClick={() => jumpMark(m)} className="flex w-full items-center gap-2 p-3.5 pr-9 text-left text-[13px]">
+                                <BookmarkIcon size={13} style={muted} className="shrink-0" />
+                                <span className="truncate">{m.label}</span>
+                            </button>
+                            <IconButton
+                                neutral
+                                label="Remove bookmark"
+                                className="absolute right-1 top-1.5 size-7"
+                                onClick={async () => {
+                                    await api.removeBookmark(m.id);
+                                    setMarks((x) => x.filter((y) => y.id !== m.id));
+                                }}
+                            >
+                                <X size={13} style={muted} />
+                            </IconButton>
+                        </motion.li>
+                    ))}
+                </AnimatePresence>
+            </ul>
+        );
+
+    const openSearch = () => {
+        setTab("search");
+        setPanel("toc");
+    };
+    const openContents = () => {
+        setTab("contents");
+        setPanel(panel === "toc" ? null : "toc");
+    };
+    const openSaved = () => {
+        setTab("saved");
+        setPanel("toc");
+    };
+    const bookmarkButton = (
+        <IconButton neutral label="Add bookmark" onClick={addMark} className="size-11">
+            <SwapIcon
+                showSecond={note === "Bookmark added"}
+                first={<BookmarkIcon size={19} style={fg} />}
+                second={<Check size={19} style={{ color: theme.link }} />}
+            />
+        </IconButton>
+    );
+
+    /** How a small pop-up over the text comes and goes */
+    const popup = {
+        initial: { opacity: 0, scale: 0.9, y: 6 },
+        animate: { opacity: 1, scale: 1, y: 0, transition: { default: springs.quick, opacity: fade.in } },
+        exit: { opacity: 0, scale: 0.95, transition: fade.out },
+    };
+    /** How a sheet (phones) or a card under its button (wider) comes and goes */
+    const sheet = narrow
+        ? { initial: { y: "100%" }, animate: { y: 0, transition: springs.page }, exit: { y: "100%", transition: { duration: 0.2, ease: easeExit } } }
+        : {
+              initial: { opacity: 0, scale: 0.9 },
+              animate: { opacity: 1, scale: 1, transition: { default: springs.base, opacity: fade.in } },
+              exit: { opacity: 0, scale: 0.96, transition: fade.out },
+          };
+
+    const controls = [
+        { label: "Contents", icon: List, run: openContents },
+        { label: "Text", icon: Type, run: () => setPanel("type") },
+        { label: "Notes", icon: Highlighter, run: openSaved },
+        { label: "Theme", icon: Sun, run: () => setPanel("theme") },
+    ];
 
     return (
         <div
-            className="fixed inset-0 flex flex-col"
+            className="fixed inset-0 flex flex-col overflow-hidden"
             style={{ background: theme.bg, color: theme.fg, paddingTop: "env(safe-area-inset-top)", paddingBottom: "env(safe-area-inset-bottom)" }}
         >
-            {/* Top: the chapter name, or the toolbar */}
-            <div className="flex h-12 shrink-0 items-center gap-1 px-2" style={{ borderBottom: `1px solid ${theme.muted}33` }}>
-                {chrome ? (
-                    <>
-                        <IconButton neutral label="Back to library" onClick={close}>
-                            <ArrowLeft size={18} style={fg} />
-                        </IconButton>
-                        <div className="min-w-0 flex-1 truncate px-2 text-center text-[13px]" style={muted}>
-                            {book.title}
-                        </div>
-                        <IconButton
-                            neutral
-                            label="Search in book"
-                            onClick={() => {
-                                setTab("search");
-                                setPanel("toc");
-                            }}
-                        >
-                            <Search size={18} style={fg} />
-                        </IconButton>
-                        <IconButton neutral label="Contents and bookmarks" onClick={() => setPanel(panel === "toc" ? null : "toc")} active={panel === "toc"}>
-                            <List size={18} style={fg} />
-                        </IconButton>
-                        <IconButton neutral label="Add bookmark" onClick={addMark}>
-                            <BookmarkIcon size={18} style={fg} />
-                        </IconButton>
-                        <IconButton neutral label="Text settings" onClick={() => setPanel(panel === "type" ? null : "type")} active={panel === "type"}>
-                            <Type size={18} style={fg} />
-                        </IconButton>
-                    </>
-                ) : (
-                    <div className="w-full truncate px-3 text-center text-xs" style={muted}>
+            {/* Top: on a phone just the chapter's name, until you tap */}
+            <header className="flex h-14 shrink-0 items-center gap-1 px-2 md:px-4" style={narrow && !chrome ? undefined : { borderBottom: line }}>
+                {narrow && !chrome ? (
+                    <div key="name" className="w-full animate-swap truncate px-5 text-center font-mono text-xs" style={muted}>
                         {chapterTitle}
                     </div>
+                ) : (
+                    <div key="tools" className="flex w-full animate-swap items-center gap-1">
+                        <IconButton neutral label="Back to the shelf" onClick={close} className="size-11">
+                            <ArrowLeft size={20} style={muted} />
+                        </IconButton>
+                        <div className="min-w-0 flex-1 truncate px-1 font-serif text-lg">{narrow ? "" : book.title}</div>
+                        {narrow ? (
+                            <>
+                                <IconButton neutral label="Search in book" onClick={openSearch} className="size-11">
+                                    <Search size={19} style={fg} />
+                                </IconButton>
+                                {bookmarkButton}
+                            </>
+                        ) : (
+                            <>
+                                <IconButton neutral label="Contents and bookmarks" onClick={openContents} active={panel === "toc"} className="size-11">
+                                    <List size={19} style={fg} />
+                                </IconButton>
+                                <IconButton neutral label="Search in book" onClick={openSearch} className="size-11">
+                                    <Search size={19} style={fg} />
+                                </IconButton>
+                                <IconButton
+                                    neutral
+                                    label="Text settings"
+                                    onClick={() => setPanel(panel === "type" ? null : "type")}
+                                    active={panel === "type"}
+                                    className="size-11"
+                                >
+                                    <Type size={19} style={fg} />
+                                </IconButton>
+                                {bookmarkButton}
+                                <IconButton
+                                    neutral
+                                    label={notesOpen ? "Hide notes" : "Show notes"}
+                                    onClick={() => updateSettings({ reader: { notes: !notesOpen } })}
+                                    active={notesOpen}
+                                    className="size-11"
+                                >
+                                    <PanelRight size={19} style={notesOpen ? { color: theme.link } : fg} />
+                                </IconButton>
+                            </>
+                        )}
+                    </div>
                 )}
-            </div>
+            </header>
 
-            {/* The text */}
-            <div ref={hostRef} className="relative mx-auto min-h-0 w-full max-w-[780px] flex-1">
-                {error ? (
-                    <div className="flex h-full flex-col items-center justify-center gap-3 px-8 text-center">
-                        <p className="font-serif text-xl">This book couldn't be opened</p>
-                        <p className="max-w-sm text-[13px]" style={muted}>
-                            {error}
-                        </p>
-                        <button
-                            type="button"
-                            onClick={close}
-                            className="rounded-lg border px-4 py-2 text-[13px]"
-                            style={{ borderColor: `${theme.muted}66` }}
-                        >
-                            Back to library
-                        </button>
-                    </div>
-                ) : frame ? (
-                    <iframe
-                        key={frame.key}
-                        ref={frameRef}
-                        title={book.title}
-                        sandbox="allow-same-origin"
-                        srcDoc={frame.html}
-                        onLoad={onFrameLoad}
-                        className="absolute inset-0 size-full border-0"
-                        style={{ background: theme.bg }}
-                    />
-                ) : null}
-                {pick ? (
-                    <div
-                        className="absolute z-10 flex gap-1 rounded-xl p-1 shadow-lg"
-                        style={{
-                            left: Math.max(8, Math.min(pick.x - 80, (hostRef.current?.clientWidth ?? 600) - 176)),
-                            top: Math.max(4, pick.y),
-                            background: theme.fg,
-                            color: theme.bg,
-                        }}
-                    >
-                        <button type="button" onClick={() => addHighlight(pick, false)} className="flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[13px]">
-                            <Highlighter size={14} />
-                            Highlight
-                        </button>
-                        <button type="button" onClick={() => addHighlight(pick, true)} className="rounded-lg px-3 py-1.5 text-[13px]">
-                            Note
-                        </button>
-                    </div>
-                ) : null}
-                {editing ? (
-                    <div
-                        className="absolute z-10 w-64 rounded-xl p-3 shadow-lg"
-                        style={{
-                            left: Math.max(8, Math.min(editing.x - 128, (hostRef.current?.clientWidth ?? 600) - 264)),
-                            top: Math.max(4, Math.min(editing.y, (hostRef.current?.clientHeight ?? 500) - 170)),
-                            background: theme.bg,
-                            border: `1px solid ${theme.muted}66`,
-                        }}
-                    >
-                        <textarea
-                            value={draft}
-                            onChange={(e) => setDraft(e.target.value)}
-                            rows={3}
-                            placeholder="Add a note"
-                            aria-label="Note for this highlight"
-                            className="w-full resize-none rounded-lg bg-transparent p-2 text-[13px] outline-none"
-                            style={{ border: `1px solid ${theme.muted}55`, color: theme.fg }}
-                        />
-                        <div className="mt-2 flex items-center justify-between text-[13px]">
-                            <button type="button" onClick={() => removeHighlight(editing.id)} style={muted}>
-                                Remove
-                            </button>
-                            <div className="flex gap-3">
-                                <button type="button" onClick={() => setEditing(null)} style={muted}>
-                                    Close
-                                </button>
-                                <button type="button" onClick={saveNote} style={{ color: theme.link }}>
-                                    Save
+            <div className="flex min-h-0 flex-1">
+                <div className="relative min-w-0 flex-1">
+                    <div ref={hostRef} className={`relative mx-auto h-full w-full overflow-hidden ${paged ? "max-w-[1120px]" : "max-w-[780px]"}`}>
+                        {error ? (
+                            <div className="flex h-full flex-col items-center justify-center gap-3 px-8 text-center">
+                                <p className="font-serif text-xl">This book couldn't be opened</p>
+                                <p className="max-w-sm text-[13px]" style={muted}>
+                                    {error}
+                                </p>
+                                <button type="button" onClick={close} className="press rounded-lg border px-4 py-2 text-[13px]" style={{ borderColor: `${theme.muted}66` }}>
+                                    Back to the shelf
                                 </button>
                             </div>
-                        </div>
-                    </div>
-                ) : null}
-                {note ? (
-                    <div
-                        role="status"
-                        className="absolute bottom-4 left-1/2 -translate-x-1/2 rounded-full px-4 py-2 text-[13px]"
-                        style={{ background: theme.fg, color: theme.bg }}
-                    >
-                        {note}
-                    </div>
-                ) : null}
-            </div>
-
-            {/* Bottom: where you are, or a scrubber */}
-            <div className="flex h-10 shrink-0 items-center gap-3 px-4 text-xs" style={{ borderTop: `1px solid ${theme.muted}33`, ...muted }}>
-                {chrome ? (
-                    <>
-                        <input
-                            type="range"
-                            min={0}
-                            max={1000}
-                            value={Math.round((scrub ?? overall) * 1000)}
-                            onChange={(e) => setScrub(Number(e.target.value) / 1000)}
-                            aria-label="Position in the book"
-                            className="h-1 flex-1 cursor-pointer"
-                            style={{ accentColor: theme.link }}
-                        />
-                        <span className="w-9 text-right font-mono">{percent}%</span>
-                    </>
-                ) : (
-                    <div className="flex w-full justify-between font-mono">
-                        <span>
-                            {paged ? `${Math.min(pages, Math.floor(frac * pages) + 1)} / ${pages}` : ""}
-                        </span>
-                        <span>{percent}%</span>
-                    </div>
-                )}
-            </div>
-
-            {/* Contents and bookmarks */}
-            {panel === "toc" ? (
-                <div className="absolute inset-0 z-20 flex" role="dialog" aria-label="Contents, search and saved">
-                    <div
-                        className="flex h-full w-[min(360px,90vw)] flex-col"
-                        style={{ background: theme.bg, borderRight: `1px solid ${theme.muted}44` }}
-                    >
-                        <div className="flex items-center gap-1 px-3 py-2" style={{ borderBottom: `1px solid ${theme.muted}33` }}>
-                            {(["contents", "search", "saved"] as const).map((t) => (
-                                <button
-                                    key={t}
-                                    type="button"
-                                    onClick={() => setTab(t)}
-                                    className="rounded-lg px-3 py-1.5 text-[13px] capitalize"
-                                    style={tab === t ? { background: `${theme.muted}33` } : muted}
+                        ) : frame ? (
+                            <iframe
+                                key={frame.key}
+                                ref={frameRef}
+                                title={book.title}
+                                sandbox="allow-same-origin"
+                                srcDoc={frame.html}
+                                onLoad={onFrameLoad}
+                                className="absolute inset-0 size-full border-0"
+                                style={{ background: theme.bg }}
+                            />
+                        ) : null}
+                        {paged && spread && !error ? (
+                            <div aria-hidden className="pointer-events-none absolute inset-y-5 left-1/2 w-px" style={{ background: `${theme.muted}33` }} />
+                        ) : null}
+                        <AnimatePresence>
+                            {pick ? (
+                                <motion.div
+                                    key="pick"
+                                    {...popup}
+                                    className="absolute z-10 flex gap-1 rounded-xl p-1 shadow-lg"
+                                    style={{
+                                        left: Math.max(8, Math.min(pick.x - 80, (hostRef.current?.clientWidth ?? 600) - 176)),
+                                        top: Math.max(4, pick.y),
+                                        background: theme.fg,
+                                        color: theme.bg,
+                                    }}
                                 >
-                                    {t}
+                                    <button type="button" onClick={() => addHighlight(pick, false)} className="press flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[13px]">
+                                        <Highlighter size={14} />
+                                        Highlight
+                                    </button>
+                                    <button type="button" onClick={() => addHighlight(pick, true)} className="press rounded-lg px-3 py-1.5 text-[13px]">
+                                        Note
+                                    </button>
+                                </motion.div>
+                            ) : null}
+                            {editing ? (
+                                <motion.div
+                                    key="edit"
+                                    {...popup}
+                                    className="absolute z-10 w-64 rounded-xl p-3 shadow-lg"
+                                    style={{
+                                        left: Math.max(8, Math.min(editing.x - 128, (hostRef.current?.clientWidth ?? 600) - 264)),
+                                        top: Math.max(4, Math.min(editing.y, (hostRef.current?.clientHeight ?? 500) - 170)),
+                                        background: theme.card,
+                                        border: `1px solid ${theme.muted}44`,
+                                    }}
+                                >
+                                    <textarea
+                                        value={draft}
+                                        onChange={(e) => setDraft(e.target.value)}
+                                        rows={3}
+                                        placeholder="Add a note"
+                                        aria-label="Note for this highlight"
+                                        className="w-full resize-none rounded-lg bg-transparent p-2 text-[13px] outline-none"
+                                        style={{ border: `1px solid ${theme.muted}55`, color: theme.fg }}
+                                    />
+                                    <div className="mt-2 flex items-center justify-between text-[13px]">
+                                        <button type="button" onClick={() => removeHighlight(editing.id)} className="press" style={muted}>
+                                            Remove
+                                        </button>
+                                        <div className="flex gap-3">
+                                            <button type="button" onClick={() => setEditing(null)} className="press" style={muted}>
+                                                Close
+                                            </button>
+                                            <button type="button" onClick={saveNote} className="press" style={{ color: theme.link }}>
+                                                Save
+                                            </button>
+                                        </div>
+                                    </div>
+                                </motion.div>
+                            ) : null}
+                            {note ? (
+                                <motion.div key="toast" {...popup} role="status" className="pointer-events-none absolute inset-x-0 bottom-4 flex justify-center">
+                                    <span className="rounded-full px-4 py-2 text-[13px]" style={{ background: theme.fg, color: theme.bg }}>
+                                        {note}
+                                    </span>
+                                </motion.div>
+                            ) : null}
+                        </AnimatePresence>
+                    </div>
+                    {/* Phones: the page dims behind the controls, and a tap on it puts them away */}
+                    <AnimatePresence>
+                        {narrow && chrome ? (
+                            <motion.button
+                                type="button"
+                                aria-label="Hide reading controls"
+                                onClick={() => setChrome(false)}
+                                className="absolute inset-0 z-10"
+                                style={{ background: theme.bg }}
+                                initial={{ opacity: 0 }}
+                                animate={{ opacity: 0.6, transition: fade.in }}
+                                exit={{ opacity: 0, transition: fade.out }}
+                            />
+                        ) : null}
+                    </AnimatePresence>
+                </div>
+
+                {notesOpen ? (
+                    <motion.aside
+                        aria-label="Notes"
+                        className="flex w-[280px] shrink-0 flex-col"
+                        style={{ borderLeft: line }}
+                        initial={{ opacity: 0, x: 28 }}
+                        animate={{ opacity: 1, x: 0, transition: { default: springs.page, opacity: fade.in } }}
+                    >
+                        <h2 className="px-[18px] pb-3 pt-5 font-serif text-xl">Notes</h2>
+                        <div className="min-h-0 flex-1 overflow-y-auto px-[18px] pb-5">{saved}</div>
+                    </motion.aside>
+                ) : null}
+            </div>
+
+            {/* Bottom: where you are */}
+            {narrow ? (
+                <footer className="flex h-12 shrink-0 items-center justify-between px-7 font-mono text-xs" style={muted}>
+                    <span>{percent}%</span>
+                    <span>{chapterTime}</span>
+                </footer>
+            ) : (
+                <footer className="shrink-0 px-8 pb-3.5 pt-2" style={{ borderTop: line }}>
+                    {scrubber()}
+                    <div className="flex justify-between gap-4 font-mono text-xs" style={muted}>
+                        <span>
+                            {[pageText, `${percent}%`].filter(Boolean).join(" · ")}
+                        </span>
+                        <span>{chapterTime ? `${chapterTime} in chapter` : ""}</span>
+                    </div>
+                </footer>
+            )}
+
+            {/* Phones: the controls, as a sheet */}
+            <AnimatePresence>
+                {narrow && chrome && !panel ? (
+                    <motion.section
+                        aria-label="Reading controls"
+                        className="absolute inset-x-0 bottom-0 z-10 rounded-t-[22px] px-5 pt-5 shadow-[0_-10px_30px_rgba(0,0,0,0.25)]"
+                        style={{ background: theme.card, paddingBottom: "max(1rem, env(safe-area-inset-bottom))" }}
+                        {...sheet}
+                    >
+                        <div className="truncate font-serif text-[19px]">{chapterTitle}</div>
+                        <div className="mb-3 mt-1.5 font-mono text-xs" style={muted}>
+                            {[pageText, chapterTime].filter(Boolean).join(" · ")}
+                        </div>
+                        {scrubber({ "--knob": "20px", "--track": "5px" } as React.CSSProperties)}
+                        <div className="mt-3 flex">
+                            {controls.map(({ label, icon: Icon, run }) => (
+                                <button key={label} type="button" onClick={run} className="press flex min-h-[60px] flex-1 flex-col items-center justify-center gap-1.5 text-xs">
+                                    <Icon size={21} strokeWidth={1.6} />
+                                    {label}
                                 </button>
                             ))}
-                            <div className="flex-1" />
-                            <IconButton neutral label="Close" onClick={() => setPanel(null)}>
-                                <X size={16} style={fg} />
-                            </IconButton>
                         </div>
-                        <div className="min-h-0 flex-1 overflow-y-auto py-1">
-                            {tab === "contents" ? (
-                                info?.toc.map((t, i) => (
-                                    <button
-                                        key={i}
-                                        type="button"
-                                        onClick={() => jumpToc(t.href)}
-                                        className="block w-full truncate px-4 py-2 text-left text-[13px]"
-                                        style={{
-                                            paddingLeft: 16 + t.level * 16,
-                                            ...(i === activeToc ? { background: `${theme.muted}26`, fontWeight: 500 } : {}),
-                                        }}
-                                    >
-                                        {t.label}
-                                    </button>
-                                ))
-                            ) : tab === "search" ? (
-                                <div>
-                                    <form
-                                        onSubmit={(e) => {
-                                            e.preventDefault();
-                                            runSearch(query);
-                                        }}
-                                        className="flex gap-2 p-3"
-                                    >
-                                        <input
-                                            value={query}
-                                            onChange={(e) => setQuery(e.target.value)}
-                                            placeholder="Search this book"
-                                            aria-label="Search this book"
-                                            autoFocus
-                                            className="min-w-0 flex-1 rounded-lg bg-transparent px-3 py-2 text-[13px] outline-none"
-                                            style={{ border: `1px solid ${theme.muted}55`, color: theme.fg }}
-                                        />
-                                        <button type="submit" className="rounded-lg px-3 text-[13px]" style={{ border: `1px solid ${theme.muted}55` }}>
-                                            Search
-                                        </button>
-                                    </form>
-                                    {searching ? (
-                                        <p className="px-4 pb-2 text-xs" style={muted}>
-                                            Searching… {searching.done} of {searching.total} chapters
-                                        </p>
-                                    ) : searched !== null ? (
-                                        <p className="px-4 pb-2 text-xs" style={muted}>
-                                            {hits.length === 0
-                                                ? `Nothing found for “${searched}”.`
-                                                : `${hits.length}${hits.length >= 300 ? "+" : ""} ${hits.length === 1 ? "result" : "results"} for “${searched}”`}
-                                        </p>
-                                    ) : null}
-                                    {hits.map((h, i) => (
-                                        <button
-                                            key={`${h.spine}-${h.start}-${i}`}
-                                            type="button"
-                                            onClick={() => jumpHit(h)}
-                                            className="block w-full px-4 py-2 text-left text-[13px]"
-                                        >
-                                            <span className="block truncate text-xs" style={muted}>
-                                                {labelFor(h.spine)}
-                                            </span>
-                                            <span className="line-clamp-2">
-                                                {h.before}
-                                                <mark className="rounded-sm px-0.5" style={{ background: `${theme.link}55`, color: "inherit" }}>
-                                                    {h.match}
-                                                </mark>
-                                                {h.after}
-                                            </span>
-                                        </button>
-                                    ))}
-                                </div>
-                            ) : marks.length === 0 && highlights.length === 0 ? (
-                                <p className="px-4 py-6 text-[13px]" style={muted}>
-                                    Nothing saved in this book yet. Use the bookmark button, or select some text to highlight it.
-                                </p>
-                            ) : (
-                                <div>
-                                    {marks.map((m) => (
-                                        <div key={m.id} className="flex items-center">
-                                            <button
-                                                type="button"
-                                                onClick={() => jumpMark(m)}
-                                                className="flex min-w-0 flex-1 items-center gap-2 px-4 py-2 text-left text-[13px]"
-                                            >
-                                                <BookmarkIcon size={13} style={muted} className="shrink-0" />
-                                                <span className="truncate">{m.label}</span>
-                                            </button>
-                                            <IconButton
-                                                neutral
-                                                label="Remove bookmark"
-                                                onClick={async () => {
-                                                    await api.removeBookmark(m.id);
-                                                    setMarks((x) => x.filter((y) => y.id !== m.id));
-                                                }}
-                                            >
-                                                <X size={14} style={muted} />
-                                            </IconButton>
-                                        </div>
-                                    ))}
-                                    {[...highlights]
-                                        .sort((a, b) => a.spine - b.spine || a.start - b.start)
-                                        .map((h) => (
-                                            <div key={h.id} className="flex items-start">
-                                                <button type="button" onClick={() => jumpHighlight(h)} className="min-w-0 flex-1 px-4 py-2 text-left text-[13px]">
-                                                    <span className="flex items-center gap-1.5 truncate text-xs" style={muted}>
-                                                        <Highlighter size={12} className="shrink-0" />
-                                                        {labelFor(h.spine)}
-                                                    </span>
-                                                    <span className="line-clamp-3">{h.text}</span>
-                                                    {h.note ? (
-                                                        <span className="mt-1 block text-xs italic" style={muted}>
-                                                            {h.note}
-                                                        </span>
-                                                    ) : null}
-                                                </button>
-                                                <IconButton neutral label="Remove highlight" onClick={() => removeHighlight(h.id)}>
-                                                    <X size={14} style={muted} />
-                                                </IconButton>
-                                            </div>
-                                        ))}
-                                </div>
-                            )}
-                        </div>
-                    </div>
-                    <button type="button" aria-label="Close panel" className="flex-1" onClick={() => setPanel(null)} />
-                </div>
-            ) : null}
+                    </motion.section>
+                ) : null}
+            </AnimatePresence>
 
-            {/* Text settings */}
-            {panel === "type" ? (
-                <div className="absolute inset-0 z-20 flex items-end justify-center sm:items-start sm:justify-end">
-                    <button type="button" aria-label="Close panel" className="absolute inset-0" onClick={() => setPanel(null)} />
-                    <div
-                        className="relative w-full rounded-t-2xl p-5 sm:mr-3 sm:mt-14 sm:w-80 sm:rounded-2xl"
-                        style={{ background: theme.bg, border: `1px solid ${theme.muted}44` }}
-                        role="dialog"
-                        aria-label="Text settings"
-                    >
-                        <TypeSettings r={r} />
+            {/* Contents, search and saved: a drawer from the left */}
+            <AnimatePresence>
+                {panel === "toc" ? (
+                    <div key="drawer" className="absolute inset-0 z-20" role="dialog" aria-label="Contents, search and saved">
+                        <motion.button
+                            type="button"
+                            aria-label="Close panel"
+                            className="absolute inset-0 bg-black/45"
+                            onClick={() => setPanel(null)}
+                            initial={{ opacity: 0 }}
+                            animate={{ opacity: 1, transition: fade.in }}
+                            exit={{ opacity: 0, transition: fade.out }}
+                        />
+                        <motion.div
+                            className="relative flex h-full w-[min(360px,90vw)] flex-col"
+                            style={{ background: theme.bg, borderRight: `1px solid ${theme.muted}44` }}
+                            initial={{ x: "-100%" }}
+                            animate={{ x: 0, transition: springs.page }}
+                            exit={{ x: "-100%", transition: { duration: 0.2, ease: easeExit } }}
+                        >
+                            <div className="flex items-center gap-2 px-3 py-2.5" style={{ borderBottom: line }}>
+                                <Segmented
+                                    className="flex-1"
+                                    value={tab}
+                                    onChange={(t) => setTab(t)}
+                                    options={[
+                                        { id: "contents", label: "Contents" },
+                                        { id: "search", label: "Search" },
+                                        { id: "saved", label: "Saved" },
+                                    ]}
+                                />
+                                <IconButton neutral label="Close" onClick={() => setPanel(null)}>
+                                    <X size={16} style={fg} />
+                                </IconButton>
+                            </div>
+                            <div key={tab} className="min-h-0 flex-1 animate-swap overflow-y-auto py-1">
+                                {tab === "contents" ? (
+                                    info?.toc.map((t, i) => (
+                                        <button
+                                            key={i}
+                                            type="button"
+                                            onClick={() => jumpToc(t.href)}
+                                            className="press block min-h-11 w-full truncate px-4 py-2 text-left text-[13px]"
+                                            style={{ paddingLeft: 16 + t.level * 16, ...(i === activeToc ? { color: theme.link, background: theme.card } : {}) }}
+                                        >
+                                            {t.label}
+                                        </button>
+                                    ))
+                                ) : tab === "search" ? (
+                                    <div>
+                                        <form
+                                            onSubmit={(e) => {
+                                                e.preventDefault();
+                                                runSearch(query);
+                                            }}
+                                            className="flex gap-2 p-3"
+                                        >
+                                            <input
+                                                value={query}
+                                                onChange={(e) => setQuery(e.target.value)}
+                                                placeholder="Search this book"
+                                                aria-label="Search this book"
+                                                autoFocus
+                                                className="min-w-0 flex-1 rounded-lg bg-transparent px-3 py-2 text-[13px] outline-none"
+                                                style={{ border: `1px solid ${theme.muted}55`, color: theme.fg }}
+                                            />
+                                            <button type="submit" className="press rounded-lg px-3 text-[13px]" style={{ border: `1px solid ${theme.muted}55` }}>
+                                                Search
+                                            </button>
+                                        </form>
+                                        {searching ? (
+                                            <p className="px-4 pb-2 text-xs" style={muted}>
+                                                Searching… {searching.done} of {searching.total} chapters
+                                            </p>
+                                        ) : searched !== null ? (
+                                            <p className="px-4 pb-2 text-xs" style={muted}>
+                                                {hits.length === 0
+                                                    ? `Nothing found for “${searched}”.`
+                                                    : `${hits.length}${hits.length >= 300 ? "+" : ""} ${hits.length === 1 ? "result" : "results"} for “${searched}”`}
+                                            </p>
+                                        ) : null}
+                                        {hits.map((h, i) => (
+                                            <button key={`${h.spine}-${h.start}-${i}`} type="button" onClick={() => jumpHit(h)} className="block w-full px-4 py-2 text-left text-[13px]">
+                                                <span className="block truncate text-xs" style={muted}>
+                                                    {labelFor(h.spine)}
+                                                </span>
+                                                <span className="line-clamp-2">
+                                                    {h.before}
+                                                    <mark className="rounded-sm px-0.5" style={{ background: `${theme.link}55`, color: "inherit" }}>
+                                                        {h.match}
+                                                    </mark>
+                                                    {h.after}
+                                                </span>
+                                            </button>
+                                        ))}
+                                    </div>
+                                ) : (
+                                    <div className="px-3 py-2">{saved}</div>
+                                )}
+                            </div>
+                        </motion.div>
                     </div>
-                </div>
-            ) : null}
+                ) : null}
+            </AnimatePresence>
+
+            {/* Text settings, or just the theme */}
+            <AnimatePresence>
+                {panel === "type" || panel === "theme" ? (
+                    <div key="type" className="absolute inset-0 z-20 flex items-end justify-center md:items-start md:justify-end">
+                        <button type="button" aria-label="Close panel" className="absolute inset-0" onClick={() => setPanel(null)} />
+                        <motion.div
+                            className="relative w-full rounded-t-[22px] p-5 shadow-2xl md:mr-3 md:mt-16 md:w-80 md:rounded-2xl"
+                            style={{ background: theme.card, transformOrigin: "top right", paddingBottom: "max(1.25rem, env(safe-area-inset-bottom))" }}
+                            role="dialog"
+                            aria-label={panel === "theme" ? "Theme" : "Text settings"}
+                            {...sheet}
+                        >
+                            <div className="settle">
+                                <TypeSettings r={r} themeOnly={panel === "theme"} />
+                            </div>
+                        </motion.div>
+                    </div>
+                ) : null}
+            </AnimatePresence>
         </div>
     );
 }
@@ -1126,42 +1362,39 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
     );
 }
 
-function Seg<T extends string>({
-    value,
-    options,
-    onChange,
-}: {
-    value: T;
-    options: { id: T; label: string }[];
-    onChange: (v: T) => void;
-}) {
-    return (
-        <div className="flex gap-1 rounded-lg p-0.5" style={{ background: "#7f7f7f22" }}>
-            {options.map((o) => (
-                <button
-                    key={o.id}
-                    type="button"
-                    onClick={() => onChange(o.id)}
-                    aria-pressed={value === o.id}
-                    className="flex-1 rounded-md px-3 py-1.5 text-[13px]"
-                    style={value === o.id ? { background: "#7f7f7f44", fontWeight: 500 } : { opacity: 0.7 }}
-                >
-                    {o.label}
-                </button>
-            ))}
-        </div>
-    );
-}
-
-function TypeSettings({ r }: { r: Settings["reader"] }) {
+function TypeSettings({ r, themeOnly }: { r: Settings["reader"]; themeOnly: boolean }) {
     const set = (patch: Partial<Settings["reader"]>) => updateSettings({ reader: patch });
     const appDark = useAppDark();
     const accent = READER_THEMES[resolveReaderTheme(r.theme, appDark)].link;
     const choices: ReaderThemeChoice[] = ["auto", "light", "sepia", "dark", "black"];
+    const themes = (
+        <Row label="Theme">
+            <div className="flex gap-2">
+                {choices.map((id) => {
+                    const t = READER_THEMES[resolveReaderTheme(id, appDark)];
+                    const label = id === "auto" ? "Auto" : t.label;
+                    return (
+                        <button
+                            key={id}
+                            type="button"
+                            onClick={(e) => revealTheme(() => set({ theme: id }), pressPoint(e))}
+                            aria-label={label}
+                            aria-pressed={r.theme === id}
+                            className="press flex h-12 flex-1 items-center justify-center rounded-lg text-xs"
+                            style={{ background: t.bg, color: t.fg, border: `2px solid ${r.theme === id ? t.link : "#7f7f7f55"}` }}
+                        >
+                            {id === "auto" ? "Auto" : "Aa"}
+                        </button>
+                    );
+                })}
+            </div>
+        </Row>
+    );
+    if (themeOnly) return themes;
     return (
-        <div>
+        <>
             <Row label="Layout">
-                <Seg
+                <Segmented
                     value={r.mode}
                     onChange={(mode) => set({ mode })}
                     options={[
@@ -1171,7 +1404,7 @@ function TypeSettings({ r }: { r: Settings["reader"] }) {
                 />
             </Row>
             <Row label="Font">
-                <Seg
+                <Segmented
                     value={r.fontFamily}
                     onChange={(fontFamily) => set({ fontFamily })}
                     options={[
@@ -1186,7 +1419,7 @@ function TypeSettings({ r }: { r: Settings["reader"] }) {
                         type="button"
                         aria-label="Smaller text"
                         onClick={() => set({ fontSize: Math.max(12, r.fontSize - 1) })}
-                        className="flex size-9 items-center justify-center rounded-lg"
+                        className="press flex size-9 items-center justify-center rounded-lg"
                         style={{ background: "#7f7f7f22" }}
                     >
                         <Minus size={16} />
@@ -1205,7 +1438,7 @@ function TypeSettings({ r }: { r: Settings["reader"] }) {
                         type="button"
                         aria-label="Larger text"
                         onClick={() => set({ fontSize: Math.min(32, r.fontSize + 1) })}
-                        className="flex size-9 items-center justify-center rounded-lg"
+                        className="press flex size-9 items-center justify-center rounded-lg"
                         style={{ background: "#7f7f7f22" }}
                     >
                         <Plus size={16} />
@@ -1238,31 +1471,7 @@ function TypeSettings({ r }: { r: Settings["reader"] }) {
                     style={{ accentColor: accent }}
                 />
             </Row>
-            <Row label="Theme">
-                <div className="flex gap-2">
-                    {choices.map((id) => {
-                        const t = READER_THEMES[resolveReaderTheme(id, appDark)];
-                        const label = id === "auto" ? "Auto" : t.label;
-                        return (
-                            <button
-                                key={id}
-                                type="button"
-                                onClick={() => set({ theme: id })}
-                                aria-label={label}
-                                aria-pressed={r.theme === id}
-                                className="flex h-12 flex-1 items-center justify-center rounded-lg text-xs"
-                                style={{
-                                    background: t.bg,
-                                    color: t.fg,
-                                    border: `2px solid ${r.theme === id ? t.link : "#7f7f7f55"}`,
-                                }}
-                            >
-                                {id === "auto" ? "Auto" : "Aa"}
-                            </button>
-                        );
-                    })}
-                </div>
-            </Row>
-        </div>
+            {themes}
+        </>
     );
 }

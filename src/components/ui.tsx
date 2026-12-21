@@ -44,24 +44,18 @@ export function IconButton({
             aria-label={label}
             title={label}
             onClick={onClick}
-            className={`flex size-9 shrink-0 items-center justify-center rounded-lg transition-colors ${tone} ${className}`}
+            className={`press flex shrink-0 items-center justify-center rounded-lg ${className.includes("size-") ? "" : "size-9"} ${tone} ${className}`}
         >
             {children}
         </button>
     );
 }
 
-export function Chip({ active, onClick, children }: { active: boolean; onClick: () => void; children: ReactNode }) {
+export function ProgressBar({ value, className = "" }: { value: number; className?: string }) {
     return (
-        <button
-            type="button"
-            onClick={onClick}
-            className={`rounded-lg px-3 py-1.5 text-[13px] transition-colors ${
-                active ? "bg-secondary text-foreground" : "text-muted-foreground hover:text-foreground"
-            }`}
-        >
-            {children}
-        </button>
+        <span className={`block overflow-hidden rounded-full bg-border ${className}`}>
+            <span className="grow-x block h-full rounded-full bg-primary" style={{ width: `${Math.round(value * 100)}%` }} />
+        </span>
     );
 }
 
@@ -79,7 +73,7 @@ export function PrimaryButton({
             type="button"
             onClick={onClick}
             disabled={disabled}
-            className="flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-[13px] font-medium text-primary-foreground transition-opacity hover:opacity-90 disabled:opacity-50"
+            className="press flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-[13px] font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
         >
             {children}
         </button>
@@ -100,7 +94,7 @@ export function GhostButton({
             type="button"
             onClick={onClick}
             disabled={disabled}
-            className="flex items-center gap-2 rounded-lg border border-border px-4 py-2 text-[13px] transition-colors hover:bg-secondary disabled:opacity-50"
+            className="press flex items-center gap-2 rounded-lg border border-border px-4 py-2 text-[13px] hover:bg-secondary disabled:opacity-50"
         >
             {children}
         </button>
