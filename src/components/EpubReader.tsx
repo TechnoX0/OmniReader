@@ -704,6 +704,7 @@ export function EpubReader({ book, start, onClose }: { book: Book; start: unknow
         if (token !== loadToken.current) return;
         layout(pending.current);
         pending.current = { frac: pos.current.frac };
+        el.style.visibility = "visible";
         slide(arrive.current);
         arrive.current = 0;
         win.focus();
@@ -1069,6 +1070,8 @@ export function EpubReader({ book, start, onClose }: { book: Book; start: unknow
                                 </button>
                             </div>
                         ) : frame ? (
+                            // Each chapter gets a new frame, which would show white (or the book's own page colour)
+                            // before the theme is in it, so it stays hidden until onFrameLoad has laid it out
                             <iframe
                                 key={frame.key}
                                 ref={frameRef}
@@ -1077,7 +1080,7 @@ export function EpubReader({ book, start, onClose }: { book: Book; start: unknow
                                 srcDoc={frame.html}
                                 onLoad={onFrameLoad}
                                 className="absolute inset-0 size-full border-0"
-                                style={{ background: theme.bg }}
+                                style={{ background: theme.bg, visibility: "hidden" }}
                             />
                         ) : null}
                         {paged && spread && !error ? (
