@@ -2,7 +2,7 @@ import { useMemo } from "react";
 import { ArrowLeft } from "lucide-react";
 import type { Library } from "@/lib/api";
 import { Odometer, useCascade } from "./motion";
-import { IconButton, PageTitle } from "./ui";
+import { Badge, CARD, GhostButton, PageTitle, Strip } from "./ui";
 
 const pad = (n: number) => String(n).padStart(2, "0");
 const dayKey = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -49,13 +49,20 @@ export function streaks(days: Record<string, number>, today = new Date()): { cur
 
 function Figure({ value, label }: { value: string; label: string }) {
     return (
-        <div className="border-t border-hairline py-4">
-            <div className="font-serif text-[28px] leading-none">
+        <div className={`${CARD} px-3.5 py-3`}>
+            <div className="eyebrow">{label}</div>
+            <div className="mt-1.5 text-[25px] font-bold leading-tight tracking-tight">
                 <Odometer text={value} />
             </div>
-            <div className="mt-2 text-xs text-faint">{label}</div>
         </div>
     );
+}
+
+/** Round numbers of minutes for the lines across the chart: at most four of them */
+function scale(tallest: number): { top: number; lines: number[] } {
+    const step = [5, 10, 15, 30, 60, 120, 240, 360].find((n) => tallest / n <= 4) ?? 720;
+    const top = Math.max(1, Math.ceil(tallest / step)) * step;
+    return { top, lines: Array.from({ length: top / step }, (_, i) => (i + 1) * step) };
 }
 
 export function Stats({ data, onBack }: { data: Library; onBack?: () => void }) {
@@ -65,12 +72,17 @@ export function Stats({ data, onBack }: { data: Library; onBack?: () => void }) 
         const days = data.readingDays;
         const total = Object.values(days).reduce((a, b) => a + b, 0);
         let week = 0;
-        const recent: { key: string; label: string; seconds: number }[] = [];
+        const recent: { key: string; label: string; date: string; seconds: number }[] = [];
         for (let i = 13; i >= 0; i--) {
             const d = addDays(today, -i);
             const seconds = days[dayKey(d)] ?? 0;
             if (i < 7) week += seconds;
-            recent.push({ key: dayKey(d), label: d.toLocaleDateString(undefined, { weekday: "short" }), seconds });
+            recent.push({
+                key: dayKey(d),
+                label: d.toLocaleDateString(undefined, { weekday: "short" }),
+                date: d.toLocaleDateString(undefined, { day: "numeric", month: "short" }),
+                seconds,
+            });
         }
         return {
             total,
@@ -84,20 +96,21 @@ export function Stats({ data, onBack }: { data: Library; onBack?: () => void }) 
         };
     }, [data]);
 
-    const tallest = Math.max(60, ...stats.recent.map((d) => d.seconds));
+    const { top, lines } = scale(Math.ceil(Math.max(...stats.recent.map((d) => d.seconds)) / 60));
 
     return (
-        <div ref={cascade} className="mx-auto max-w-3xl px-5 py-4 md:px-10 md:py-7">
-            <div className="flex items-start gap-2">
-                {onBack ? (
-                    <IconButton label="Back to settings" onClick={onBack} className="-ml-2">
-                        <ArrowLeft size={18} />
-                    </IconButton>
-                ) : null}
-                <PageTitle title="Stats" sub="Time counts while a book is open and you're reading" />
-            </div>
+        <div ref={cascade} className="mx-auto max-w-3xl px-4 py-4 md:px-9 md:py-7">
+            {onBack ? (
+                <div className="mb-4 flex">
+                    <GhostButton onClick={onBack}>
+                        <ArrowLeft size={15} />
+                        Settings
+                    </GhostButton>
+                </div>
+            ) : null}
+            <PageTitle title="Stats" sub="Time counts while a book is open and you're reading" />
 
-            <div className="mt-6 grid grid-cols-2 gap-x-6 sm:grid-cols-3">
+            <div className="mt-5 grid grid-cols-2 gap-2.5 sm:grid-cols-3">
                 <Figure value={duration(stats.today)} label="Today" />
                 <Figure value={duration(stats.week)} label="Last 7 days" />
                 <Figure value={duration(stats.total)} label="All time" />
@@ -106,26 +119,51 @@ export function Stats({ data, onBack }: { data: Library; onBack?: () => void }) 
                 <Figure value={String(stats.finished)} label="Finished" />
             </div>
 
-            <section className="mt-8 border-t border-hairline pt-5">
-                <h2 className="mb-4 text-xs text-faint">Last 14 days</h2>
-                <div className="flex h-28 items-end gap-1.5" role="img" aria-label="Minutes read per day over the last 14 days">
-                    {stats.recent.map((d, i) => (
-                        <div key={d.key} className="flex h-full flex-1 flex-col items-center justify-end gap-1.5" title={`${d.key}: ${duration(d.seconds)}`}>
-                            <div
-                                className="grow-y w-full rounded-sm bg-primary"
-                                style={{
-                                    height: `${d.seconds ? Math.max(4, (d.seconds / tallest) * 100) : 0}%`,
-                                    minHeight: d.seconds ? 3 : 0,
-                                    animationDelay: `${150 + i * 30}ms`,
-                                }}
-                            />
-                            <span className="text-[10px] text-faint">{d.label.slice(0, 2)}</span>
+            <section className={`mt-6 ${CARD}`}>
+                <Strip label="Last 14 days">
+                    <Badge>Minutes</Badge>
+                </Strip>
+                <div className="dots px-3.5 pb-2.5 pt-5">
+                    <div className="relative ml-9 h-40 border-b border-border" role="img" aria-label="Minutes read per day over the last 14 days">
+                        {lines.map((m) => (
+                            <div key={m} className="absolute inset-x-0 border-t border-dashed border-hairline" style={{ bottom: `${(m / top) * 100}%` }}>
+                                <span className="absolute -top-2.5 right-full mr-2 font-mono text-xs text-faint">{m}</span>
+                            </div>
+                        ))}
+                        <div className="absolute inset-0 flex items-end gap-0.5">
+                            {stats.recent.map((d, i) => (
+                                <div key={d.key} tabIndex={0} className="group relative flex h-full flex-1 items-end justify-center outline-offset-0 hover:bg-secondary">
+                                    <div
+                                        className="grow-y w-full max-w-6 rounded-t bg-[color-mix(in_srgb,var(--primary)_55%,var(--brand))]"
+                                        style={{
+                                            height: `${(d.seconds / 60 / top) * 100}%`,
+                                            minHeight: d.seconds ? 3 : 0,
+                                            animationDelay: `${150 + i * 30}ms`,
+                                        }}
+                                    />
+                                    <span
+                                        className={`pointer-events-none absolute z-10 hidden whitespace-nowrap rounded-[5px] bg-foreground px-2 py-1 font-mono text-xs text-background group-hover:block group-focus:block ${
+                                            i < 2 ? "left-0" : i > 11 ? "right-0" : "left-1/2 -translate-x-1/2"
+                                        }`}
+                                        style={{ bottom: `calc(${(d.seconds / 60 / top) * 100}% + 6px)` }}
+                                    >
+                                        {d.date} · {duration(d.seconds)}
+                                    </span>
+                                </div>
+                            ))}
                         </div>
-                    ))}
+                    </div>
+                    <div className="ml-9 mt-1.5 flex gap-0.5" aria-hidden>
+                        {stats.recent.map((d) => (
+                            <span key={d.key} className="flex-1 text-center font-mono text-xs text-faint">
+                                {d.label.slice(0, 2)}
+                            </span>
+                        ))}
+                    </div>
                 </div>
             </section>
 
-            <p className="mt-8 border-t border-hairline pt-5 text-[13px] text-muted-foreground">
+            <p className="mt-4 font-mono text-xs text-faint">
                 {stats.reading} in progress · {stats.highlights} {stats.highlights === 1 ? "highlight" : "highlights"} saved
             </p>
         </div>

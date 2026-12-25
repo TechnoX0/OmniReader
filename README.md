@@ -38,6 +38,7 @@ npm run android:release    # signed, smaller APK for installing
 ## How it works
 
 - `src-tauri/src/epub.rs`, `comic.rs`: read an EPUB (metadata, cover, reading order, contents) or a CBZ (pages, `ComicInfo.xml`).
+- `src-tauri/src/series.rs`: works out a book's series and number from its title, when the file doesn't say (EPUB and `ComicInfo.xml` details come first). Two or more books of one series are shown together (`src/lib/series.ts`).
 - `src-tauri/src/store.rs`: the library, progress and bookmarks, saved as `library.json` in the app data folder. Imported files are copied into the app's own folder and identified by a SHA-256 hash (used for duplicate detection and for matching books when a backup is restored).
 - `src-tauri/src/lib.rs`: a `book://` protocol serves chapters, images and comic pages straight from the archive, so the web view loads a book like a small website.
 - `src/components/EpubReader.tsx`: renders each chapter in a sandboxed frame, with pages (CSS columns) or scroll layout and the reader's own typography and themes.

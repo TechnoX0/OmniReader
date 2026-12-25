@@ -3,6 +3,7 @@ mod comic;
 mod commands;
 mod epub;
 mod rar;
+mod series;
 mod store;
 
 use std::borrow::Cow;
@@ -103,6 +104,7 @@ pub fn run() {
             commands::set_highlight_note,
             commands::remove_highlight,
             commands::update_book_info,
+            commands::rename_series,
             commands::add_reading_time,
             commands::scan_folder,
             commands::export_backup,

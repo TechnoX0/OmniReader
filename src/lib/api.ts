@@ -18,6 +18,9 @@ export interface Book {
     position: unknown | null;
     pages: number | null;
     rtl: boolean;
+    /** Empty when it belongs to none */
+    series: string | null;
+    seriesIndex: number | null;
 }
 
 export interface Bookmark {
@@ -150,8 +153,10 @@ export const api = {
         invoke<Highlight>("add_highlight", { bookId, spine, start, end, text, note }),
     setHighlightNote: (id: string, note: string) => invoke<void>("set_highlight_note", { id, note }),
     removeHighlight: (id: string) => invoke<void>("remove_highlight", { id }),
-    updateBookInfo: (id: string, title: string, author: string) =>
-        invoke<Book>("update_book_info", { id, title, author }),
+    updateBookInfo: (id: string, title: string, author: string, series: string, seriesIndex: number | null) =>
+        invoke<Book>("update_book_info", { id, title, author, series, seriesIndex }),
+    /** An empty name takes the books out of their series */
+    renameSeries: (ids: string[], name: string) => invoke<void>("rename_series", { ids, name }),
     addReadingTime: (day: string, seconds: number) => invoke<void>("add_reading_time", { day, seconds }),
     scanFolder: (path: string) => invoke<ImportResult[]>("scan_folder", { path }),
     exportBackup: (settings: unknown) => invoke<string>("export_backup", { settings }),

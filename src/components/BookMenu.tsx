@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { createPortal } from "react-dom";
 import { MoreHorizontal } from "lucide-react";
@@ -14,14 +14,19 @@ export const STATUSES: Status[] = ["reading", "planned", "completed", "onHold", 
 const WIDTH = 184;
 const HEIGHT = 300;
 
-function EditForm({ book, onClose, onSaved }: { book: Book; onClose: () => void; onSaved: () => void }) {
+function EditForm({ book, seriesNames, onClose, onSaved }: { book: Book; seriesNames: string[]; onClose: () => void; onSaved: () => void }) {
     const [title, setTitle] = useState(book.title);
     const [author, setAuthor] = useState(book.author);
+    const [series, setSeries] = useState(book.series ?? "");
+    const [volume, setVolume] = useState(book.seriesIndex === null ? "" : String(book.seriesIndex));
+    const suggestions = useId();
     const [error, setError] = useState<string | null>(null);
 
     const save = async () => {
+        const number = volume.trim() ? Number(volume.trim().replace(",", ".")) : null;
+        if (number !== null && !(number >= 0)) return setError("The number in the series has to be a number");
         try {
-            await api.updateBookInfo(book.id, title, author);
+            await api.updateBookInfo(book.id, title, author, series, number);
             onSaved();
             onClose();
         } catch (e) {
@@ -37,7 +42,7 @@ function EditForm({ book, onClose, onSaved }: { book: Book; onClose: () => void;
                 save();
             }}
         >
-            <h2 className="font-serif text-xl">Edit details</h2>
+            <h2 className="text-lg font-bold">Edit details</h2>
             <label className="mt-4 block text-xs text-faint">
                 Title
                 <input value={title} onChange={(e) => setTitle(e.target.value)} autoFocus className={`${field} mt-1`} />
@@ -46,6 +51,21 @@ function EditForm({ book, onClose, onSaved }: { book: Book; onClose: () => void;
                 Author
                 <input value={author} onChange={(e) => setAuthor(e.target.value)} className={`${field} mt-1`} />
             </label>
+            <div className="mt-3 flex gap-2">
+                <label className="block min-w-0 flex-1 text-xs text-faint">
+                    Series
+                    <input value={series} onChange={(e) => setSeries(e.target.value)} list={suggestions} placeholder="None" className={`${field} mt-1`} />
+                </label>
+                <label className="block w-20 text-xs text-faint">
+                    Number
+                    <input value={volume} onChange={(e) => setVolume(e.target.value)} inputMode="decimal" className={`${field} mt-1`} />
+                </label>
+            </div>
+            <datalist id={suggestions}>
+                {seriesNames.map((name) => (
+                    <option key={name} value={name} />
+                ))}
+            </datalist>
             {error ? <p className="mt-3 text-[13px] text-destructive">{error}</p> : null}
             <div className="mt-5 flex justify-end gap-2">
                 <GhostButton onClick={onClose}>Cancel</GhostButton>
@@ -56,7 +76,17 @@ function EditForm({ book, onClose, onSaved }: { book: Book; onClose: () => void;
 }
 
 /** The "…" button on a book: its status, its details, and removing it */
-export function BookMenu({ book, onChanged, className = "" }: { book: Book; onChanged: () => void; className?: string }) {
+export function BookMenu({
+    book,
+    onChanged,
+    seriesNames,
+    className = "",
+}: {
+    book: Book;
+    onChanged: () => void;
+    seriesNames: string[];
+    className?: string;
+}) {
     const [at, setAt] = useState<{ left: number; top: number; up: boolean } | null>(null);
     const [editing, setEditing] = useState(false);
     const [removing, setRemoving] = useState(false);
@@ -124,7 +154,7 @@ export function BookMenu({ book, onChanged, className = "" }: { book: Book; onCh
                     {at ? (
                         <motion.div
                             ref={menu}
-                            className="settle fixed z-50 rounded-xl border border-border bg-popover p-1 text-[13px] shadow-xl"
+                            className="settle fixed z-50 rounded-[9px] border border-border bg-popover p-1 text-[13px] shadow-xl"
                             style={{
                                 width: WIDTH,
                                 left: at.left,
@@ -175,10 +205,10 @@ export function BookMenu({ book, onChanged, className = "" }: { book: Book; onCh
                 document.body,
             )}
             <Dialog open={editing} onClose={() => setEditing(false)} label="Edit details">
-                <EditForm book={book} onClose={() => setEditing(false)} onSaved={onChanged} />
+                <EditForm book={book} seriesNames={seriesNames} onClose={() => setEditing(false)} onSaved={onChanged} />
             </Dialog>
             <Dialog open={removing} onClose={() => setRemoving(false)} label="Remove book">
-                <h2 className="font-serif text-xl">Remove this book?</h2>
+                <h2 className="text-lg font-bold">Remove this book?</h2>
                 <p className="mt-2 break-words text-[13px] leading-relaxed text-muted-foreground">
                     “{book.title}” leaves your library, along with its reading progress, bookmarks and highlights.
                 </p>

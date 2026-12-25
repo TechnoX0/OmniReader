@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
 import { AnimatePresence, MotionConfig, motion, type Variants } from "motion/react";
-import { BarChart3, BookOpen, FileUp, Highlighter, Library as LibraryIcon, Settings as SettingsIcon } from "lucide-react";
+import { BarChart3, BookOpen, FileUp, Highlighter, Library as LibraryIcon, Plus, Search, Settings as SettingsIcon } from "lucide-react";
 import { api, type Book, type Library as LibraryData } from "@/lib/api";
 import { useBackButton } from "@/lib/back";
 import { easeExit, easeMove, fade, springs } from "@/lib/motion";
+import { volumeAfter } from "@/lib/series";
+import { currentVersion } from "@/lib/update";
 import { useImport } from "@/lib/useImport";
 import { Bookmarks } from "./components/Bookmarks";
 import { ComicReader } from "./components/ComicReader";
@@ -13,6 +15,7 @@ import { SlideIndicator, useNarrow, useSlideIndicator } from "./components/motio
 import { Reading } from "./components/Reading";
 import { Settings } from "./components/Settings";
 import { Stats } from "./components/Stats";
+import { GhostButton, IconButton } from "./components/ui";
 import { UpdateRunner } from "./components/UpdateRunner";
 
 type Tab = "reading" | "library" | "notes" | "stats" | "settings";
@@ -60,7 +63,7 @@ const pages: Variants = {
 // ---- the reader grows out of the cover that was pressed, and closes back into it ----------------
 const NO_INSET = "inset(0px 0px 0px 0px round 0px)";
 const insetOf = (r: DOMRect) =>
-    `inset(${Math.max(0, r.top)}px ${Math.max(0, innerWidth - r.right)}px ${Math.max(0, innerHeight - r.bottom)}px ${Math.max(0, r.left)}px round 9px)`;
+    `inset(${Math.max(0, r.top)}px ${Math.max(0, innerWidth - r.right)}px ${Math.max(0, innerHeight - r.bottom)}px ${Math.max(0, r.left)}px round 5px)`;
 
 const stage: Variants = {
     enter: (from: DOMRect | null) => (from ? { clipPath: insetOf(from), opacity: 0 } : { opacity: 0, y: 18, scale: 0.985 }),
@@ -112,9 +115,19 @@ export default function App() {
     const [tab, setTab] = useState<Tab>("reading");
     const [move, setMove] = useState<Move>("swap");
     const [searchAsked, setSearchAsked] = useState(false);
+    /** Counts presses of the tab you're already on, which take that page back to its start */
+    const [again, setAgain] = useState(0);
     const [reader, setReader] = useState<Open | null>(null);
     const [closeTo, setCloseTo] = useState<DOMRect | null>(null);
     const narrow = useNarrow();
+    /** The series open inside the Library, for the path across the top */
+    const [place, setPlace] = useState<string | null>(null);
+    const [version, setVersion] = useState("");
+    useEffect(() => {
+        currentVersion()
+            .then(setVersion)
+            .catch(() => {});
+    }, []);
 
     const refresh = useCallback(async () => {
         try {
@@ -143,9 +156,16 @@ export default function App() {
         setReader(null);
     };
 
+    /** From the end of one volume straight into the next */
+    const openNext = async (book: Book) => {
+        await refresh().catch(() => {});
+        setCloseTo(null);
+        setReader({ book, start: null, from: null });
+    };
+
     const go = (next: Tab, search = false) => {
         setSearchAsked(search);
-        if (next === tab) return;
+        if (next === tab) return setAgain((n) => n + 1);
         const from = TABS.findIndex((t) => t.id === tab);
         const to = TABS.findIndex((t) => t.id === next);
         setMove(narrow ? "swap" : to > from ? "push" : "push-back");
@@ -158,7 +178,14 @@ export default function App() {
     const rail = useSlideIndicator<HTMLElement>(tab);
     const bar = useSlideIndicator<HTMLElement>(tab);
 
-    const railButton = ({ id, label, icon: Icon }: (typeof TABS)[number]) => (
+    const counts: Partial<Record<Tab, number>> = {
+        reading: data.books.filter((b) => b.lastRead && b.status === "reading").length,
+        library: data.books.length,
+        notes: data.bookmarks.length + data.highlights.length,
+    };
+
+    // A narrower window keeps the icons and drops the words
+    const sideItem = ({ id, label, icon: Icon }: (typeof TABS)[number]) => (
         <button
             key={id}
             type="button"
@@ -167,13 +194,18 @@ export default function App() {
             onClick={() => go(id)}
             aria-current={tab === id ? "page" : undefined}
             data-active={tab === id}
-            className={`press relative flex size-11 items-center justify-center rounded-xl ${
-                tab === id ? "text-brand" : "text-muted-foreground hover:text-foreground"
+            className={`press relative flex min-h-9 w-full items-center justify-center gap-2.5 rounded-[7px] px-2.5 text-[13.5px] lg:justify-start ${
+                tab === id ? "font-semibold text-brand" : "text-muted-foreground hover:text-foreground"
             }`}
         >
-            <Icon size={21} strokeWidth={1.6} />
+            <Icon size={17} strokeWidth={1.6} className="shrink-0" />
+            <span className="hidden lg:inline">{label}</span>
+            {counts[id] ? <span className="ml-auto hidden font-mono text-xs font-medium text-faint lg:inline">{counts[id]}</span> : null}
         </button>
     );
+
+    const next = reader ? volumeAfter(reader.book, data.books) : undefined;
+    const onNext = next ? () => openNext(next) : undefined;
 
     return (
         <MotionConfig reducedMotion="user">
@@ -186,13 +218,39 @@ export default function App() {
                     ref={rail.ref}
                     data-nav
                     aria-label="Main"
-                    className="relative hidden w-[72px] shrink-0 flex-col items-center gap-2.5 border-r border-hairline py-5 md:flex"
+                    className="relative hidden w-[60px] shrink-0 flex-col gap-0.5 border-r border-hairline bg-panel px-2 py-2.5 md:flex lg:w-[204px]"
                 >
-                    <SlideIndicator box={rail.box} animate={rail.animate} className="rounded-xl bg-card" />
-                    {TABS.slice(0, 4).map(railButton)}
+                    <SlideIndicator box={rail.box} animate={rail.animate} className="rounded-[7px] border border-edge bg-tint" />
+                    <div className="mb-2 hidden items-baseline justify-between border-b border-hairline px-2 pb-3 pt-1 lg:flex">
+                        <span className="text-[15px] font-bold">OmniReader</span>
+                        <span className="font-mono text-xs text-faint">{version}</span>
+                    </div>
+                    {TABS.slice(0, 4).map(sideItem)}
                     <div className="flex-1" />
-                    {railButton(TABS[4])}
+                    {sideItem(TABS[4])}
                 </nav>
+
+                <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+                    <header className="hidden h-[46px] shrink-0 items-center gap-2 border-b border-hairline pl-4 pr-3 md:flex">
+                        <div className="mr-auto min-w-0 truncate font-mono text-xs text-faint">
+                            {tab === "library" && place ? (
+                                <>
+                                    Library / <span className="text-foreground">{place}</span>
+                                </>
+                            ) : (
+                                <span className="text-foreground">{TABS.find((t) => t.id === tab)!.label}</span>
+                            )}
+                        </div>
+                        {tab === "library" ? null : (
+                            <IconButton label="Search your books" onClick={() => go("library", true)} className="size-8">
+                                <Search size={16} />
+                            </IconButton>
+                        )}
+                        <GhostButton onClick={imports.pick} disabled={imports.busy}>
+                            <Plus size={15} />
+                            {imports.busy ? "Adding…" : "Add books"}
+                        </GhostButton>
+                    </header>
 
                 <main className="relative min-h-0 flex-1 overflow-hidden">
                     <AnimatePresence custom={move} initial={false}>
@@ -203,13 +261,13 @@ export default function App() {
                             initial="enter"
                             animate="center"
                             exit="exit"
+                            data-scroll
                             className="absolute inset-0 overflow-y-auto bg-background"
                         >
                             {tab === "reading" ? (
                                 <Reading
                                     books={data.books}
                                     loaded={loaded}
-                                    busy={imports.busy}
                                     onOpen={openBook}
                                     onAdd={imports.pick}
                                     onSearch={() => go("library", true)}
@@ -219,11 +277,13 @@ export default function App() {
                             ) : tab === "library" ? (
                                 <Library
                                     books={data.books}
+                                    home={again}
                                     busy={imports.busy}
                                     focusSearch={searchAsked}
                                     onAdd={imports.pick}
                                     onOpen={openBook}
                                     onChanged={refresh}
+                                    onPlace={setPlace}
                                 />
                             ) : tab === "notes" ? (
                                 <Bookmarks
@@ -241,15 +301,16 @@ export default function App() {
                         </motion.div>
                     </AnimatePresence>
                 </main>
+                </div>
 
                 <nav
                     ref={bar.ref}
                     data-nav
                     aria-label="Main"
-                    className="relative z-10 flex shrink-0 border-t border-hairline bg-background md:hidden"
+                    className="relative z-10 flex shrink-0 border-t border-hairline bg-panel md:hidden"
                     style={{ paddingBottom: "env(safe-area-inset-bottom)" }}
                 >
-                    <SlideIndicator box={bar.box} animate={bar.animate} className="rounded-2xl bg-card" />
+                    <SlideIndicator box={bar.box} animate={bar.animate} className="rounded-[9px] border border-edge bg-tint" />
                     {PHONE_TABS.map(({ id, label, icon: Icon }) => (
                         <button
                             key={id}
@@ -257,8 +318,8 @@ export default function App() {
                             onClick={() => go(id)}
                             aria-current={tab === id ? "page" : undefined}
                             data-active={tab === id}
-                            className={`press relative m-1 flex min-h-[54px] flex-1 flex-col items-center justify-center gap-1 text-xs ${
-                                tab === id ? "text-brand" : "text-muted-foreground"
+                            className={`press relative m-1 flex min-h-[52px] flex-1 flex-col items-center justify-center gap-1 text-xs ${
+                                tab === id ? "font-semibold text-brand" : "text-muted-foreground"
                             }`}
                         >
                             <Icon size={21} strokeWidth={1.6} />
@@ -280,9 +341,9 @@ export default function App() {
                         className="fixed inset-0 z-30"
                     >
                         {reader.book.kind === "epub" ? (
-                            <EpubReader book={reader.book} start={reader.start} onClose={closeReader} />
+                            <EpubReader book={reader.book} start={reader.start} onClose={closeReader} next={next} onNext={onNext} />
                         ) : (
-                            <ComicReader book={reader.book} start={reader.start} onClose={closeReader} />
+                            <ComicReader book={reader.book} start={reader.start} onClose={closeReader} next={next} onNext={onNext} />
                         )}
                     </motion.div>
                 ) : null}
@@ -297,7 +358,7 @@ export default function App() {
                         animate={{ opacity: 1, y: 0, scale: 1, transition: { default: springs.base, opacity: fade.in } }}
                         exit={{ opacity: 0, y: 12, transition: fade.out }}
                     >
-                        <span className="rounded-full bg-foreground px-4 py-2 text-[13px] text-background shadow-lg">{imports.notice}</span>
+                        <span className="rounded-[7px] bg-foreground px-4 py-2 font-mono text-xs text-background shadow-lg">{imports.notice}</span>
                     </motion.div>
                 ) : null}
                 {imports.dragging ? (
@@ -308,12 +369,12 @@ export default function App() {
                         exit={{ opacity: 0, transition: fade.out }}
                     >
                         <motion.div
-                            className="rounded-2xl border border-dashed border-foreground/40 px-10 py-8 text-center"
+                            className="rounded-[9px] border border-dashed border-edge bg-card px-10 py-8 text-center"
                             initial={{ scale: 0.9 }}
                             animate={{ scale: 1, transition: springs.base }}
                         >
-                            <FileUp size={28} className="mx-auto" />
-                            <p className="mt-3 font-serif text-xl">Drop to add to your library</p>
+                            <FileUp size={28} className="mx-auto text-brand" />
+                            <p className="mt-3 text-lg font-bold">Drop to add to your library</p>
                         </motion.div>
                     </motion.div>
                 ) : null}

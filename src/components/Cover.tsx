@@ -15,7 +15,7 @@ function clothFor(title: string): string {
  */
 export function Cover({ book, className = "" }: { book: Book; className?: string }) {
     return (
-        <div data-morph={book.id} className={`@container aspect-[2/3] overflow-hidden rounded-[4px_9px_9px_4px] ${className}`}>
+        <div data-morph={book.id} className={`@container aspect-[2/3] overflow-hidden rounded-[5px] border border-border ${className}`}>
             {book.cover ? (
                 <img src={coverUrl(book.cover)} alt="" loading="lazy" draggable={false} className="size-full bg-secondary object-cover" />
             ) : (

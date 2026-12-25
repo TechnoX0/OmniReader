@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, animate, motion } from "motion/react";
 import { ArrowLeft, Bookmark as BookmarkIcon, Check, Highlighter, List, Minus, PanelRight, Plus, Search, Sun, Type, X } from "lucide-react";
-import geistFont from "@fontsource-variable/geist/files/geist-latin-wght-normal.woff2?url";
-import newsreaderFont from "@fontsource-variable/newsreader/files/newsreader-latin-wght-normal.woff2?url";
+import sansFont from "@fontsource-variable/dm-sans/files/dm-sans-latin-wght-normal.woff2?url";
+import serifFont from "@fontsource-variable/source-serif-4/files/source-serif-4-latin-wght-normal.woff2?url";
 import {
     api,
     bookPathFromUrl,
@@ -14,7 +14,7 @@ import {
     type Highlight,
     type EpubPosition,
 } from "@/lib/api";
-import { READER_THEMES, resolveReaderTheme, updateSettings, useAppDark, useSettings, type ReaderTheme, type ReaderThemeChoice, type Settings } from "@/lib/settings";
+import { readerTheme, resolveReaderTheme, updateSettings, useAppDark, useSettings, type ReaderThemeChoice, type Settings } from "@/lib/settings";
 import {
     chapterText,
     findAll,
@@ -30,8 +30,10 @@ import { useReadingTime } from "@/lib/readingTime";
 import { clearSystemSelectionMenu, useOwnSelectionMenu } from "@/lib/selectionMenu";
 import { onAndroid } from "@/lib/update";
 import { useVolumeKeys } from "@/lib/volume";
+import { volumeLabel } from "@/lib/series";
 import { Segmented, SwapIcon, useNarrow } from "./motion";
-import { IconButton } from "./ui";
+import { NextVolume } from "./NextVolume";
+import { Badge, CARD, IconButton, Strip } from "./ui";
 
 interface Target {
     frac?: number;
@@ -68,16 +70,15 @@ const absolute = (u: string) => new URL(u, window.location.href).href;
 
 // The chapter lives in its own frame, which can't see the page's fonts, so it gets its own copy
 const FONT_FACES = () => `
-@font-face{font-family:"Newsreader Variable";src:url("${absolute(newsreaderFont)}") format("woff2-variations");font-weight:200 800;font-display:swap}
-@font-face{font-family:"Geist Variable";src:url("${absolute(geistFont)}") format("woff2-variations");font-weight:100 900;font-display:swap}`;
+@font-face{font-family:"Source Serif 4 Variable";src:url("${absolute(serifFont)}") format("woff2-variations");font-weight:200 900;font-display:swap}
+@font-face{font-family:"DM Sans Variable";src:url("${absolute(sansFont)}") format("woff2-variations");font-weight:100 1000;font-display:swap}`;
 
-function buildCss(r: Settings["reader"], themeId: ReaderTheme, w: number, h: number): string {
-    const t = READER_THEMES[themeId];
+function buildCss(r: Settings["reader"], t: ReturnType<typeof readerTheme>, w: number, h: number): string {
     const paged = r.mode === "paged";
     const family =
         r.fontFamily === "serif"
-            ? `"Newsreader Variable", Georgia, "Times New Roman", serif`
-            : `"Geist Variable", system-ui, -apple-system, "Segoe UI", sans-serif`;
+            ? `"Source Serif 4 Variable", Georgia, "Times New Roman", serif`
+            : `"DM Sans Variable", system-ui, -apple-system, "Segoe UI", sans-serif`;
     const pad = r.margin;
     const column = w >= SPREAD_AT ? (w - 4 * pad) / 2 : w - 2 * pad;
     const layout = paged
@@ -95,9 +96,11 @@ img{break-inside:avoid}
 table{max-width:100%}
 pre{white-space:pre-wrap}
 h1,h2,h3,h4,h5,h6{line-height:1.25;break-after:avoid}
-::selection{background:${t.link}55}
-::highlight(omnireader-hl){background-color:${t.link}40;color:inherit}
-::highlight(omnireader-hit){background-color:${t.link}99;color:inherit}
+h1,h2{text-align:start!important;border-left:3px solid ${t.fill};padding-left:.6em}
+blockquote{margin-inline:0;border-left:2px solid ${t.fill};padding-left:1em}
+::selection{background:${t.fill}55}
+::highlight(omnireader-hl){background-color:${t.fill}47;color:inherit;text-decoration:underline;text-decoration-color:${t.link}99}
+::highlight(omnireader-hit){background-color:${t.fill}8c;color:inherit}
 ::-webkit-scrollbar{width:8px;height:8px}
 ::-webkit-scrollbar-track,::-webkit-scrollbar-corner{background:transparent}
 ::-webkit-scrollbar-thumb{background:${t.muted}55;border-radius:9999px;border:2px solid transparent;background-clip:content-box}
@@ -140,12 +143,28 @@ async function settle(doc: Document) {
     await Promise.race([Promise.all(pending), new Promise((res) => setTimeout(res, 2500))]);
 }
 
-export function EpubReader({ book, start, onClose }: { book: Book; start: unknown | null; onClose: () => void }) {
+/** Windows this wide can keep the contents open beside the page */
+const DOCKS = "(min-width: 900px)";
+
+export function EpubReader({
+    book,
+    start,
+    onClose,
+    next,
+    onNext,
+}: {
+    book: Book;
+    start: unknown | null;
+    onClose: () => void;
+    /** The volume after this one, when there is one */
+    next?: Book;
+    onNext?: () => void;
+}) {
     const settings = useSettings();
     const r = settings.reader;
     const appDark = useAppDark();
     const themeId = resolveReaderTheme(r.theme, appDark);
-    const theme = READER_THEMES[themeId];
+    const theme = readerTheme(themeId, settings.accent);
     const paged = r.mode === "paged";
 
     const initial = (start ?? book.position) as Partial<EpubPosition> | null;
@@ -160,8 +179,16 @@ export function EpubReader({ book, start, onClose }: { book: Book; start: unknow
     /** Phones: whether the controls are showing. Wider windows always show them. */
     const [chrome, setChrome] = useState(false);
     const [panel, setPanel] = useState<null | "toc" | "type" | "theme">(null);
-    const [wide] = useState(() => window.matchMedia("(min-width: 1200px)").matches);
-    const notesOpen = !narrow && (r.notes ?? wide);
+    const notesOpen = !narrow && (r.notes ?? false);
+    /** The contents, beside the page on a wide window */
+    const [contentsOpen, setContentsOpen] = useState(false);
+    const [docks, setDocks] = useState(() => window.matchMedia(DOCKS).matches);
+    /** Turned past the end of a book that has a volume after it */
+    const [ended, setEnded] = useState(false);
+    const endedRef = useRef(ended);
+    endedRef.current = ended;
+    const nextRef = useRef(next);
+    nextRef.current = next;
     const [spread, setSpread] = useState(false);
     /** Characters in each chapter, once they have all been counted */
     const [lengths, setLengths] = useState<number[] | null>(null);
@@ -197,8 +224,8 @@ export function EpubReader({ book, start, onClose }: { book: Book; start: unknow
     const pos = useRef<Pos>({ spine, frac, page: 0, pages: 1, ready: false });
     const settingsRef = useRef(r);
     settingsRef.current = r;
-    const themeRef = useRef(themeId);
-    themeRef.current = themeId;
+    const themeRef = useRef(theme);
+    themeRef.current = theme;
     const infoRef = useRef<EpubInfo | null>(null);
     infoRef.current = info;
     const saveTimer = useRef<number | undefined>(undefined);
@@ -420,6 +447,7 @@ export function EpubReader({ book, start, onClose }: { book: Book; start: unknow
         (index: number, target: Target = { frac: 0 }) => {
             const total = infoRef.current?.spine.length ?? 0;
             if (index < 0 || index >= total) return;
+            setEnded(false);
             if (index === pos.current.spine && pos.current.ready) {
                 layout(target);
                 scheduleSave();
@@ -446,6 +474,12 @@ export function EpubReader({ book, start, onClose }: { book: Book; start: unknow
             const doc = el?.contentDocument;
             if (!el || !win || !doc || !pos.current.ready) return;
             const p = pos.current;
+            // From the end page, back is the last page again and forward goes nowhere
+            if (endedRef.current) {
+                if (dir < 0) setEnded(false);
+                return;
+            }
+            const lastChapter = p.spine === (infoRef.current?.spine.length ?? 0) - 1;
             clearHit();
             setPick(null);
             setEditing(null);
@@ -463,6 +497,8 @@ export function EpubReader({ book, start, onClose }: { book: Book; start: unknow
                     setFrac(p.frac);
                     slide(dir);
                     scheduleSave();
+                } else if (dir > 0 && lastChapter && nextRef.current) {
+                    setEnded(true);
                 } else {
                     arrive.current = dir;
                     goChapter(p.spine + dir, dir > 0 ? { frac: 0 } : { end: true });
@@ -470,7 +506,8 @@ export function EpubReader({ book, start, onClose }: { book: Book; start: unknow
             } else {
                 const root = doc.documentElement;
                 const max = root.scrollHeight - root.clientHeight;
-                if (dir > 0 && root.scrollTop >= max - 2) goChapter(p.spine + 1, { frac: 0 });
+                if (dir > 0 && root.scrollTop >= max - 2 && lastChapter && nextRef.current) setEnded(true);
+                else if (dir > 0 && root.scrollTop >= max - 2) goChapter(p.spine + 1, { frac: 0 });
                 else if (dir < 0 && root.scrollTop <= 2) goChapter(p.spine - 1, { end: true });
                 else root.scrollBy({ top: dir * root.clientHeight * 0.9, behavior: "smooth" });
             }
@@ -533,6 +570,7 @@ export function EpubReader({ book, start, onClose }: { book: Book; start: unknow
                 break;
             case "Escape":
                 if (panel) setPanel(null);
+                else if (ended) setEnded(false);
                 else if (narrow && chrome) setChrome(false);
                 else close();
                 break;
@@ -613,6 +651,7 @@ export function EpubReader({ book, start, onClose }: { book: Book; start: unknow
         if (pos.current.spine > 0) makeBtn("Previous chapter", "prev");
         else nav.appendChild(doc.createElement("span"));
         if (pos.current.spine < total - 1) makeBtn("Next chapter", "next");
+        else if (nextRef.current) makeBtn("Finish the book", "end");
         doc.body.appendChild(nav);
         const endMarker = doc.createElement("div");
         endMarker.className = "omnireader-end";
@@ -636,6 +675,7 @@ export function EpubReader({ book, start, onClose }: { book: Book; start: unknow
             const target = e.target as Element;
             const navBtn = target.closest?.("[data-nav]") as HTMLElement | null;
             if (navBtn) {
+                if (navBtn.dataset.nav === "end") return setEnded(true);
                 const dir = navBtn.dataset.nav === "next" ? 1 : -1;
                 handlersRef.current.goChapter(pos.current.spine + dir, dir > 0 ? { frac: 0 } : { end: true });
                 return;
@@ -723,7 +763,20 @@ export function EpubReader({ book, start, onClose }: { book: Book; start: unknow
     // Re-flow when the settings change or the window is resized
     useEffect(() => {
         if (pos.current.ready) layout();
-    }, [r.mode, r.fontFamily, r.fontSize, r.lineHeight, r.margin, themeId, layout]);
+    }, [r.mode, r.fontFamily, r.fontSize, r.lineHeight, r.margin, themeId, settings.accent, layout]);
+
+    useEffect(() => {
+        const media = window.matchMedia(DOCKS);
+        const update = () => setDocks(media.matches);
+        media.addEventListener("change", update);
+        return () => media.removeEventListener("change", update);
+    }, []);
+
+    const startNext = async () => {
+        window.clearTimeout(saveTimer.current);
+        if (dirty.current) await save();
+        onNext?.();
+    };
 
     useEffect(() => {
         const host = hostRef.current;
@@ -745,6 +798,11 @@ export function EpubReader({ book, start, onClose }: { book: Book; start: unknow
     useBackButton(true, close);
     useBackButton(narrow && chrome, () => setChrome(false));
     useBackButton(panel !== null, () => setPanel(null));
+    useBackButton(ended, () => setEnded(false));
+    // The phone's controls would sit over the end card and dim it
+    useEffect(() => {
+        if (ended) setChrome(false);
+    }, [ended]);
     useBackButton(editing !== null, () => setEditing(null));
 
     // ---- what the toolbars show ------------------------------------------------------
@@ -894,7 +952,26 @@ export function EpubReader({ book, start, onClose }: { book: Book; start: unknow
 
     const fg = { color: theme.fg };
     const muted = { color: theme.muted };
-    const line = `1px solid ${theme.muted}33`;
+    const line = `1px solid ${theme.line}`;
+    // The app's own parts (cards, badges, the sliding choice) drawn in the reader's theme
+    const palette = {
+        "--background": theme.bg,
+        "--panel": theme.panel,
+        "--card": theme.card,
+        "--popover": theme.card,
+        "--secondary": `color-mix(in srgb, ${theme.fg} 6%, ${theme.bg})`,
+        "--hairline": theme.line,
+        "--border": theme.line2,
+        "--foreground": theme.fg,
+        "--muted-foreground": theme.muted,
+        "--faint": theme.faint,
+        "--brand": theme.link,
+        "--primary": theme.fill,
+        "--tint": `${theme.fill}21`,
+        "--edge": `${theme.link}8c`,
+    } as React.CSSProperties;
+    const docked = docks && contentsOpen;
+    const lastPage = next && spine === total - 1 && (paged ? frac + 1 / pages >= 0.999 : frac >= 0.98);
 
     const host = frameRef.current;
     const found =
@@ -924,60 +1001,77 @@ export function EpubReader({ book, start, onClose }: { book: Book; start: unknow
     const sortedHighlights = [...highlights].sort((a, b) => a.spine - b.spine || a.start - b.start);
 
     /** Highlights, notes and bookmarks of this book, as cards */
+    const removeClass = "press flex size-7 shrink-0 items-center justify-center rounded-md text-faint hover:bg-secondary hover:text-foreground";
     const saved =
         marks.length === 0 && highlights.length === 0 ? (
-            <p className="px-1 py-3 text-[13px] leading-relaxed" style={muted}>
+            <p className="px-1 py-3 text-[13px] leading-relaxed text-muted-foreground">
                 Nothing saved in this book yet. Use the bookmark button, or select some text to highlight it.
             </p>
         ) : (
             <ul className="relative flex flex-col gap-2.5">
                 <AnimatePresence mode="popLayout">
                     {sortedHighlights.map((h, i) => (
-                        <motion.li key={h.id} {...rowMotion(i)} className="relative w-full rounded-[10px]" style={{ background: theme.card }}>
-                            <button type="button" onClick={() => jumpHighlight(h)} className="w-full p-3.5 pr-9 text-left">
-                                <span className="line-clamp-4 font-serif text-[15px] leading-snug">{h.text}</span>
-                                {h.note ? (
-                                    <span className="mt-2 block text-[13px]" style={muted}>
-                                        {h.note}
-                                    </span>
-                                ) : null}
-                                <span className="mt-2 block truncate text-xs" style={muted}>
-                                    {labelFor(h.spine)}
-                                </span>
+                        <motion.li key={h.id} {...rowMotion(i)} className={`w-full ${CARD}`}>
+                            <Strip label={labelFor(h.spine)}>
+                                <button type="button" aria-label="Remove highlight" onClick={() => removeHighlight(h.id)} className={`-my-1 -mr-2 ${removeClass}`}>
+                                    <X size={13} />
+                                </button>
+                            </Strip>
+                            <button type="button" onClick={() => jumpHighlight(h)} className="w-full p-3 text-left hover:bg-secondary">
+                                <span className="line-clamp-4 border-l-2 border-primary pl-3 font-serif text-sm leading-normal">{h.text}</span>
+                                {h.note ? <span className="mt-2 block pl-3.5 text-xs text-muted-foreground">{h.note}</span> : null}
                             </button>
-                            <IconButton neutral label="Remove highlight" onClick={() => removeHighlight(h.id)} className="absolute right-1 top-1 size-7">
-                                <X size={13} style={muted} />
-                            </IconButton>
                         </motion.li>
                     ))}
                     {marks.map((m, i) => (
-                        <motion.li key={m.id} {...rowMotion(highlights.length + i)} className="relative w-full rounded-[10px]" style={{ background: theme.card }}>
-                            <button type="button" onClick={() => jumpMark(m)} className="flex w-full items-center gap-2 p-3.5 pr-9 text-left text-[13px]">
-                                <BookmarkIcon size={13} style={muted} className="shrink-0" />
-                                <span className="truncate">{m.label}</span>
+                        <motion.li key={m.id} {...rowMotion(highlights.length + i)} className={`flex w-full items-center pr-1.5 ${CARD}`}>
+                            <button type="button" onClick={() => jumpMark(m)} className="flex min-w-0 flex-1 items-center gap-2 p-3 text-left text-[13px] hover:bg-secondary">
+                                <BookmarkIcon size={13} className="shrink-0 text-faint" />
+                                <span className="truncate font-semibold">{m.label}</span>
                             </button>
-                            <IconButton
-                                neutral
-                                label="Remove bookmark"
-                                className="absolute right-1 top-1.5 size-7"
+                            <button
+                                type="button"
+                                aria-label="Remove bookmark"
+                                className={removeClass}
                                 onClick={async () => {
                                     await api.removeBookmark(m.id);
                                     setMarks((x) => x.filter((y) => y.id !== m.id));
                                 }}
                             >
-                                <X size={13} style={muted} />
-                            </IconButton>
+                                <X size={13} />
+                            </button>
                         </motion.li>
                     ))}
                 </AnimatePresence>
             </ul>
         );
 
+    /** The contents, with a rail marking the chapter you're in */
+    const contents = (
+        <div className="ml-3.5">
+            {info?.toc.map((t, i) => (
+                <button
+                    key={i}
+                    type="button"
+                    onClick={() => jumpToc(t.href)}
+                    aria-current={i === activeToc ? "location" : undefined}
+                    className={`press block min-h-9 w-full border-l-2 py-1.5 pr-3 text-left text-[13px] leading-snug max-md:min-h-11 ${
+                        i === activeToc ? "border-brand font-semibold text-brand" : "border-hairline text-muted-foreground hover:text-foreground"
+                    }`}
+                    style={{ paddingLeft: 12 + t.level * 14 }}
+                >
+                    {t.label}
+                </button>
+            ))}
+        </div>
+    );
+
     const openSearch = () => {
         setTab("search");
         setPanel("toc");
     };
     const openContents = () => {
+        if (docks) return setContentsOpen((open) => !open);
         setTab("contents");
         setPanel(panel === "toc" ? null : "toc");
     };
@@ -1020,12 +1114,12 @@ export function EpubReader({ book, start, onClose }: { book: Book; start: unknow
     return (
         <div
             className="fixed inset-0 flex flex-col overflow-hidden"
-            style={{ background: theme.bg, color: theme.fg, paddingTop: "env(safe-area-inset-top)", paddingBottom: "env(safe-area-inset-bottom)" }}
+            style={{ ...palette, background: theme.bg, color: theme.fg, paddingTop: "env(safe-area-inset-top)", paddingBottom: "env(safe-area-inset-bottom)" }}
         >
             {/* Top: on a phone just the chapter's name, until you tap */}
             <header className="flex h-14 shrink-0 items-center gap-1 px-2 md:px-4" style={narrow && !chrome ? undefined : { borderBottom: line }}>
                 {narrow && !chrome ? (
-                    <div key="name" className="w-full animate-swap truncate px-5 text-center font-mono text-xs" style={muted}>
+                    <div key="name" className="eyebrow w-full animate-swap truncate px-5 text-center">
                         {chapterTitle}
                     </div>
                 ) : (
@@ -1033,7 +1127,7 @@ export function EpubReader({ book, start, onClose }: { book: Book; start: unknow
                         <IconButton neutral label="Back to the shelf" onClick={close} className="size-11">
                             <ArrowLeft size={20} style={muted} />
                         </IconButton>
-                        <div className="min-w-0 flex-1 truncate px-1 font-serif text-lg">{narrow ? "" : book.title}</div>
+                        <div className="min-w-0 flex-1 truncate px-2 text-sm font-bold">{narrow ? "" : book.title}</div>
                         {narrow ? (
                             <>
                                 <IconButton neutral label="Search in book" onClick={openSearch} className="size-11">
@@ -1043,20 +1137,20 @@ export function EpubReader({ book, start, onClose }: { book: Book; start: unknow
                             </>
                         ) : (
                             <>
-                                <IconButton neutral label="Contents and bookmarks" onClick={openContents} active={panel === "toc"} className="size-11">
-                                    <List size={19} style={fg} />
+                                <IconButton neutral label="Contents" onClick={openContents} active={docks ? contentsOpen : panel === "toc"} className="size-10">
+                                    <List size={19} />
                                 </IconButton>
-                                <IconButton neutral label="Search in book" onClick={openSearch} className="size-11">
-                                    <Search size={19} style={fg} />
+                                <IconButton neutral label="Search in book" onClick={openSearch} className="size-10">
+                                    <Search size={19} />
                                 </IconButton>
                                 <IconButton
                                     neutral
                                     label="Text settings"
                                     onClick={() => setPanel(panel === "type" ? null : "type")}
                                     active={panel === "type"}
-                                    className="size-11"
+                                    className="size-10"
                                 >
-                                    <Type size={19} style={fg} />
+                                    <Type size={19} />
                                 </IconButton>
                                 {bookmarkButton}
                                 <IconButton
@@ -1064,9 +1158,9 @@ export function EpubReader({ book, start, onClose }: { book: Book; start: unknow
                                     label={notesOpen ? "Hide notes" : "Show notes"}
                                     onClick={() => updateSettings({ reader: { notes: !notesOpen } })}
                                     active={notesOpen}
-                                    className="size-11"
+                                    className="size-10"
                                 >
-                                    <PanelRight size={19} style={notesOpen ? { color: theme.link } : fg} />
+                                    <PanelRight size={19} />
                                 </IconButton>
                             </>
                         )}
@@ -1075,11 +1169,24 @@ export function EpubReader({ book, start, onClose }: { book: Book; start: unknow
             </header>
 
             <div className="flex min-h-0 flex-1">
+                {docked && !narrow ? (
+                    <motion.nav
+                        aria-label="Contents"
+                        className="flex w-[220px] shrink-0 flex-col border-r border-hairline bg-panel"
+                        initial={{ opacity: 0, x: -28 }}
+                        animate={{ opacity: 1, x: 0, transition: { default: springs.page, opacity: fade.in } }}
+                    >
+                        <Strip label="Contents">
+                            <Badge>{info?.toc.length ?? 0}</Badge>
+                        </Strip>
+                        <div className="min-h-0 flex-1 overflow-y-auto py-3">{contents}</div>
+                    </motion.nav>
+                ) : null}
                 <div className="relative min-w-0 flex-1">
                     <div ref={hostRef} className={`relative mx-auto h-full w-full overflow-hidden ${paged ? "max-w-[1120px]" : "max-w-[780px]"}`}>
                         {error ? (
                             <div className="flex h-full flex-col items-center justify-center gap-3 px-8 text-center">
-                                <p className="font-serif text-xl">This book couldn't be opened</p>
+                                <p className="text-xl font-bold">This book couldn't be opened</p>
                                 <p className="max-w-sm text-[13px]" style={muted}>
                                     {error}
                                 </p>
@@ -1176,6 +1283,20 @@ export function EpubReader({ book, start, onClose }: { book: Book; start: unknow
                             ) : null}
                         </AnimatePresence>
                     </div>
+                    <AnimatePresence>
+                        {ended && next ? (
+                            <motion.div
+                                key="end"
+                                className="absolute inset-0 flex items-center justify-center overflow-y-auto p-5"
+                                style={{ background: theme.bg }}
+                                initial={{ opacity: 0 }}
+                                animate={{ opacity: 1, transition: fade.in }}
+                                exit={{ opacity: 0, transition: fade.out }}
+                            >
+                                <NextVolume book={book} next={next} onStart={startNext} onBack={() => setEnded(false)} onShelf={close} />
+                            </motion.div>
+                        ) : null}
+                    </AnimatePresence>
                     {/* Phones: the page dims behind the controls, and a tap on it puts them away */}
                     <AnimatePresence>
                         {narrow && chrome ? (
@@ -1201,8 +1322,10 @@ export function EpubReader({ book, start, onClose }: { book: Book; start: unknow
                         initial={{ opacity: 0, x: 28 }}
                         animate={{ opacity: 1, x: 0, transition: { default: springs.page, opacity: fade.in } }}
                     >
-                        <h2 className="px-[18px] pb-3 pt-5 font-serif text-xl">Notes</h2>
-                        <div className="min-h-0 flex-1 overflow-y-auto px-[18px] pb-5">{saved}</div>
+                        <Strip label="Notes">
+                            <Badge accent>{highlights.length + marks.length}</Badge>
+                        </Strip>
+                        <div className="min-h-0 flex-1 overflow-y-auto p-3">{saved}</div>
                     </motion.aside>
                 ) : null}
             </div>
@@ -1211,7 +1334,13 @@ export function EpubReader({ book, start, onClose }: { book: Book; start: unknow
             {narrow ? (
                 <footer className="flex h-12 shrink-0 items-center justify-between px-7 font-mono text-xs" style={muted}>
                     <span>{percent}%</span>
-                    <span>{chapterTime}</span>
+                    {lastPage ? (
+                        <button type="button" onClick={() => setEnded(true)} className="press truncate pl-3 text-brand">
+                            Up next: {volumeLabel(next) ?? next.title} →
+                        </button>
+                    ) : (
+                        <span>{chapterTime}</span>
+                    )}
                 </footer>
             ) : (
                 <footer className="shrink-0 px-8 pb-3.5 pt-2" style={{ borderTop: line }}>
@@ -1220,7 +1349,13 @@ export function EpubReader({ book, start, onClose }: { book: Book; start: unknow
                         <span>
                             {[pageText, `${percent}%`].filter(Boolean).join(" · ")}
                         </span>
-                        <span>{chapterTime ? `${chapterTime} in chapter` : ""}</span>
+                        {lastPage ? (
+                            <button type="button" onClick={() => setEnded(true)} className="press truncate text-brand">
+                                Up next: {volumeLabel(next) ?? next.title} →
+                            </button>
+                        ) : (
+                            <span>{chapterTime ? `${chapterTime} in chapter` : ""}</span>
+                        )}
                     </div>
                 </footer>
             )}
@@ -1230,11 +1365,11 @@ export function EpubReader({ book, start, onClose }: { book: Book; start: unknow
                 {narrow && chrome && !panel ? (
                     <motion.section
                         aria-label="Reading controls"
-                        className="absolute inset-x-0 bottom-0 z-10 rounded-t-[22px] px-5 pt-5 shadow-[0_-10px_30px_rgba(0,0,0,0.25)]"
+                        className="absolute inset-x-0 bottom-0 z-10 rounded-t-[18px] border-t border-border px-5 pt-5 shadow-[0_-10px_30px_rgba(0,0,0,0.25)]"
                         style={{ background: theme.card, paddingBottom: "max(1rem, env(safe-area-inset-bottom))" }}
                         {...sheet}
                     >
-                        <div className="truncate font-serif text-[19px]">{chapterTitle}</div>
+                        <div className="truncate text-base font-bold">{chapterTitle}</div>
                         <div className="mb-3 mt-1.5 font-mono text-xs" style={muted}>
                             {[pageText, chapterTime].filter(Boolean).join(" · ")}
                         </div>
@@ -1288,17 +1423,7 @@ export function EpubReader({ book, start, onClose }: { book: Book; start: unknow
                             </div>
                             <div key={tab} className="min-h-0 flex-1 animate-swap overflow-y-auto py-1">
                                 {tab === "contents" ? (
-                                    info?.toc.map((t, i) => (
-                                        <button
-                                            key={i}
-                                            type="button"
-                                            onClick={() => jumpToc(t.href)}
-                                            className="press block min-h-11 w-full truncate px-4 py-2 text-left text-[13px]"
-                                            style={{ paddingLeft: 16 + t.level * 16, ...(i === activeToc ? { color: theme.link, background: theme.card } : {}) }}
-                                        >
-                                            {t.label}
-                                        </button>
-                                    ))
+                                    contents
                                 ) : tab === "search" ? (
                                     <div>
                                         <form
@@ -1362,7 +1487,7 @@ export function EpubReader({ book, start, onClose }: { book: Book; start: unknow
                     <div key="type" className="absolute inset-0 z-20 flex items-end justify-center md:items-start md:justify-end">
                         <button type="button" aria-label="Close panel" className="absolute inset-0" onClick={() => setPanel(null)} />
                         <motion.div
-                            className="relative w-full rounded-t-[22px] p-5 shadow-2xl md:mr-3 md:mt-16 md:w-80 md:rounded-2xl"
+                            className="relative w-full rounded-t-[18px] border border-border p-5 shadow-2xl md:mr-3 md:mt-14 md:w-80 md:rounded-[10px]"
                             style={{ background: theme.card, transformOrigin: "top right", paddingBottom: "max(1.25rem, env(safe-area-inset-bottom))" }}
                             role="dialog"
                             aria-label={panel === "theme" ? "Theme" : "Text settings"}
@@ -1382,7 +1507,7 @@ export function EpubReader({ book, start, onClose }: { book: Book; start: unknow
 function Row({ label, children }: { label: string; children: React.ReactNode }) {
     return (
         <div className="mb-4 last:mb-0">
-            <div className="mb-1.5 text-xs opacity-60">{label}</div>
+            <div className="eyebrow mb-1.5">{label}</div>
             {children}
         </div>
     );
@@ -1391,13 +1516,14 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
 function TypeSettings({ r, themeOnly }: { r: Settings["reader"]; themeOnly: boolean }) {
     const set = (patch: Partial<Settings["reader"]>) => updateSettings({ reader: patch });
     const appDark = useAppDark();
-    const accent = READER_THEMES[resolveReaderTheme(r.theme, appDark)].link;
+    const { accent: preset } = useSettings();
+    const accent = readerTheme(resolveReaderTheme(r.theme, appDark), preset).fill;
     const choices: ReaderThemeChoice[] = ["auto", "light", "sepia", "dark", "black"];
     const themes = (
         <Row label="Theme">
             <div className="flex gap-2">
                 {choices.map((id) => {
-                    const t = READER_THEMES[resolveReaderTheme(id, appDark)];
+                    const t = readerTheme(resolveReaderTheme(id, appDark), preset);
                     const label = id === "auto" ? "Auto" : t.label;
                     return (
                         <button

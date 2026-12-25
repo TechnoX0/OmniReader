@@ -69,6 +69,12 @@ pub struct Book {
     /// Read right to left (comics)
     #[serde(default)]
     pub rtl: bool,
+    /// The series it belongs to. Empty means none; missing means not worked out yet.
+    #[serde(default)]
+    pub series: Option<String>,
+    /// Its number in the series
+    #[serde(default)]
+    pub series_index: Option<f32>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -197,6 +203,8 @@ mod tests {
                 position: Some(serde_json::json!({"spine": 2})),
                 pages: None,
                 rtl: false,
+                series: None,
+                series_index: None,
             });
             store.save(&data).unwrap();
         }

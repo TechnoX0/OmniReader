@@ -3,7 +3,7 @@ import { ChevronRight } from "lucide-react";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { readTextFile, writeTextFile } from "@tauri-apps/plugin-fs";
 import { api, errorMessage } from "@/lib/api";
-import { applySettings, getSettings, updateSettings, useSettings, type AppTheme } from "@/lib/settings";
+import { ACCENTS, applySettings, getSettings, updateSettings, useSettings, type Accent, type AppTheme } from "@/lib/settings";
 import {
     checkFailureText,
     checkForUpdate,
@@ -14,16 +14,37 @@ import {
 } from "@/lib/update";
 import { pressPoint, revealTheme } from "@/lib/motion";
 import { Segmented, useCascade, useNarrow } from "./motion";
-import { GhostButton, PageTitle, PrimaryButton } from "./ui";
+import { Outline } from "./Outline";
+import { Badge, CARD, GhostButton, PageTitle, PrimaryButton, Strip } from "./ui";
 
 const onPhone = onAndroid;
 
-function Section({ title, children }: { title: string; children: React.ReactNode }) {
+function Section({ title, badge, children }: { title: string; badge?: string; children: React.ReactNode }) {
     return (
-        <section className="border-t border-hairline py-5">
-            <h2 className="mb-3 text-xs text-faint">{title}</h2>
-            {children}
+        <section data-part={title} className={CARD}>
+            <Strip label={title}>{badge ? <Badge>{badge}</Badge> : null}</Strip>
+            <div className="p-3.5">{children}</div>
         </section>
+    );
+}
+
+/** The accent presets, as dots of their colour */
+function Swatches({ value }: { value: Accent }) {
+    return (
+        <div role="group" aria-label="Accent colour" className="flex flex-wrap gap-2.5">
+            {(Object.keys(ACCENTS) as Accent[]).map((id) => (
+                <button
+                    key={id}
+                    type="button"
+                    aria-label={ACCENTS[id].label}
+                    title={ACCENTS[id].label}
+                    aria-pressed={value === id}
+                    onClick={() => updateSettings({ accent: id })}
+                    className={`press size-7 rounded-full border border-black/25 ${value === id ? "ring-2 ring-foreground ring-offset-2 ring-offset-card" : ""}`}
+                    style={{ background: ACCENTS[id].fill }}
+                />
+            ))}
+        </div>
     );
 }
 
@@ -148,122 +169,146 @@ export function Settings({ onChanged, onStats }: { onChanged: () => void; onStat
         { id: "dark", label: "Dark" },
     ];
 
+    const parts = ["Appearance", onPhone() ? "Reading" : "Library folder", "Backup", "Updates", "About"];
+
     return (
-        <div className="mx-auto max-w-3xl px-5 py-4 md:px-10 md:py-7">
-            <PageTitle title="Settings" />
-            <div ref={cascade} className="mt-6">
-                {narrow ? (
-                    <section className="border-t border-hairline">
-                        <button type="button" onClick={onStats} className="press flex min-h-14 w-full items-center justify-between text-[13px]">
-                            Reading stats
-                            <ChevronRight size={16} className="text-faint" />
-                        </button>
-                    </section>
-                ) : null}
-                <Section title="Appearance">
-                    <Segmented
-                        label="Theme"
-                        className="max-w-xs"
-                        value={settings.theme}
-                        options={themes}
-                        onChange={(theme, e) => revealTheme(() => updateSettings({ theme }), pressPoint(e))}
-                    />
-                    <p className="mt-2 text-[13px] text-muted-foreground">
-                        The reader has its own themes. Open a book and tap the text settings button.
-                    </p>
-                </Section>
-
-                {onPhone() ? (
-                    <Section title="Reading">
-                        <label className="flex items-center gap-3 text-[13px]">
-                            <input
-                                type="checkbox"
-                                checked={settings.volumeKeys}
-                                onChange={(e) => updateSettings({ volumeKeys: e.target.checked })}
-                                className="size-4 accent-[#f5a524]"
-                            />
-                            Turn pages with the volume buttons
-                        </label>
-                    </Section>
-                ) : (
-                    <Section title="Library folder">
-                        <p className="mb-3 max-w-md text-[13px] leading-relaxed text-muted-foreground">
-                            Pick a folder and any EPUB, PDF, CBZ or CBR files in it (and the folders inside) are added to your library
-                            when the app opens and when you come back to it. The originals stay where they are.
-                        </p>
-                        {settings.watchFolder ? (
-                            <p className="mb-3 break-all font-mono text-xs text-muted-foreground">{settings.watchFolder}</p>
+        <div className="flex min-h-full">
+            <div className="min-w-0 flex-1">
+                <div className="mx-auto max-w-3xl px-4 py-4 md:px-9 md:py-7">
+                    <PageTitle title="Settings" sub={version ? `OmniReader ${version} · works offline` : null} />
+                    <div ref={cascade} className="mt-5 flex flex-col gap-3">
+                        {narrow ? (
+                            <section className={CARD}>
+                                <button type="button" onClick={onStats} className="press flex min-h-12 w-full items-center justify-between px-3.5 text-[13px] font-semibold">
+                                    Reading stats
+                                    <ChevronRight size={16} className="text-faint" />
+                                </button>
+                            </section>
                         ) : null}
-                        <div className="flex flex-wrap gap-2">
-                            <GhostButton onClick={chooseFolder}>{settings.watchFolder ? "Change folder" : "Choose folder"}</GhostButton>
-                            {settings.watchFolder ? (
-                                <>
-                                    <GhostButton onClick={() => scanNow()}>Scan now</GhostButton>
-                                    <GhostButton
-                                        onClick={() => {
-                                            updateSettings({ watchFolder: null });
-                                            setFolderMessage(null);
-                                        }}
-                                    >
-                                        Stop watching
-                                    </GhostButton>
-                                </>
-                            ) : null}
-                        </div>
-                        {folderMessage ? (
-                            <p role="status" className="mt-3 text-[13px]">
-                                {folderMessage}
+                        <Section title="Appearance">
+                            <div className="flex flex-wrap items-center justify-between gap-3">
+                                <span className="text-[13px]">Theme</span>
+                                <Segmented
+                                    label="Theme"
+                                    className="w-full max-w-[240px]"
+                                    value={settings.theme}
+                                    options={themes}
+                                    onChange={(theme, e) => revealTheme(() => updateSettings({ theme }), pressPoint(e))}
+                                />
+                            </div>
+                            <div className="mt-3.5 flex flex-wrap items-center justify-between gap-3">
+                                <span className="text-[13px]">Accent</span>
+                                <Swatches value={settings.accent} />
+                            </div>
+                            <p className="mt-3 text-[13px] text-muted-foreground">
+                                The reader has its own themes. Open a book and tap the text settings button.
                             </p>
-                        ) : null}
-                    </Section>
-                )}
+                        </Section>
 
-                <Section title="Backup">
-                    <p className="mb-3 max-w-md text-[13px] leading-relaxed text-muted-foreground">
-                        A backup holds your reading progress, statuses, bookmarks, highlights, reading time and settings, not the book files.
-                        Restore it after adding the same books on another device.
-                    </p>
-                    <div className="flex flex-wrap gap-2">
-                        <GhostButton onClick={exportBackup}>Export backup</GhostButton>
-                        <GhostButton onClick={restoreBackup}>Restore backup</GhostButton>
+                        {onPhone() ? (
+                            <Section title="Reading">
+                                <div className="flex items-center justify-between gap-3 text-[13px]">
+                                    <span>Turn pages with the volume buttons</span>
+                                    <button
+                                        type="button"
+                                        role="switch"
+                                        aria-checked={settings.volumeKeys}
+                                        aria-label="Turn pages with the volume buttons"
+                                        onClick={() => updateSettings({ volumeKeys: !settings.volumeKeys })}
+                                        className={`relative h-[22px] w-[38px] shrink-0 rounded-full transition-colors ${settings.volumeKeys ? "bg-primary" : "bg-border"}`}
+                                    >
+                                        <span
+                                            className={`absolute left-[3px] top-[3px] size-4 rounded-full transition-[translate,background-color] ${
+                                                settings.volumeKeys ? "translate-x-4 bg-primary-foreground" : "bg-white"
+                                            }`}
+                                        />
+                                    </button>
+                                </div>
+                            </Section>
+                        ) : (
+                            <Section title="Library folder" badge={settings.watchFolder ? "Watching" : "Off"}>
+                                <p className="mb-3 max-w-md text-[13px] leading-relaxed text-muted-foreground">
+                                    Pick a folder and any EPUB, PDF, CBZ or CBR files in it (and the folders inside) are added to your library
+                                    when the app opens and when you come back to it. The originals stay where they are.
+                                </p>
+                                {settings.watchFolder ? (
+                                    <p className="mb-3 inline-block break-all rounded-md border border-hairline bg-panel px-2 py-1 font-mono text-xs">
+                                        {settings.watchFolder}
+                                    </p>
+                                ) : null}
+                                <div className="flex flex-wrap gap-2">
+                                    <GhostButton onClick={chooseFolder}>{settings.watchFolder ? "Change folder" : "Choose folder"}</GhostButton>
+                                    {settings.watchFolder ? (
+                                        <>
+                                            <GhostButton onClick={() => scanNow()}>Scan now</GhostButton>
+                                            <GhostButton
+                                                onClick={() => {
+                                                    updateSettings({ watchFolder: null });
+                                                    setFolderMessage(null);
+                                                }}
+                                            >
+                                                Stop watching
+                                            </GhostButton>
+                                        </>
+                                    ) : null}
+                                </div>
+                                {folderMessage ? (
+                                    <p role="status" className="mt-3 text-[13px]">
+                                        {folderMessage}
+                                    </p>
+                                ) : null}
+                            </Section>
+                        )}
+
+                        <Section title="Backup" badge="JSON">
+                            <p className="mb-3 max-w-md text-[13px] leading-relaxed text-muted-foreground">
+                                A backup holds your reading progress, statuses, bookmarks, highlights, reading time and settings, not the book
+                                files. Restore it after adding the same books on another device.
+                            </p>
+                            <div className="flex flex-wrap gap-2">
+                                <GhostButton onClick={exportBackup}>Export backup</GhostButton>
+                                <GhostButton onClick={restoreBackup}>Restore backup</GhostButton>
+                            </div>
+                            {message ? (
+                                <p role="status" className="mt-3 text-[13px]">
+                                    {message}
+                                </p>
+                            ) : null}
+                        </Section>
+
+                        <Section title="Updates">
+                            <p className="mb-3 text-[13px] text-muted-foreground">
+                                The app checks by itself when it opens. Your library and progress stay as they are.
+                            </p>
+                            <div className="flex flex-wrap gap-2">
+                                <GhostButton onClick={checkNow} disabled={checking || installing}>
+                                    {checking ? "Checking…" : "Check for updates"}
+                                </GhostButton>
+                                {found ? (
+                                    <PrimaryButton onClick={installNow} disabled={installing}>
+                                        Update to {found.version}
+                                    </PrimaryButton>
+                                ) : null}
+                            </div>
+                            {updateMessage ? (
+                                <p role="status" className="mt-3 text-[13px]">
+                                    {updateMessage}
+                                </p>
+                            ) : null}
+                            {found?.notes ? (
+                                <pre className="mt-3 whitespace-pre-wrap font-mono text-xs text-muted-foreground">{found.notes}</pre>
+                            ) : null}
+                        </Section>
+
+                        <Section title="About">
+                            <p className="text-[13px] text-muted-foreground">
+                                OmniReader {version} · reads EPUB and PDF books and CBZ or CBR comics, offline.
+                            </p>
+                        </Section>
                     </div>
-                    {message ? (
-                        <p role="status" className="mt-3 text-[13px]">
-                            {message}
-                        </p>
-                    ) : null}
-                </Section>
-
-                <Section title="Updates">
-                    <p className="mb-3 text-[13px] text-muted-foreground">
-                        The app checks by itself when it opens. Your library and progress stay as they are.
-                    </p>
-                    <div className="flex flex-wrap gap-2">
-                        <GhostButton onClick={checkNow} disabled={checking || installing}>
-                            {checking ? "Checking…" : "Check for updates"}
-                        </GhostButton>
-                        {found ? (
-                            <PrimaryButton onClick={installNow} disabled={installing}>
-                                Update to {found.version}
-                            </PrimaryButton>
-                        ) : null}
-                    </div>
-                    {updateMessage ? (
-                        <p role="status" className="mt-3 text-[13px]">
-                            {updateMessage}
-                        </p>
-                    ) : null}
-                    {found?.notes ? (
-                        <pre className="mt-3 whitespace-pre-wrap font-mono text-xs text-muted-foreground">{found.notes}</pre>
-                    ) : null}
-                </Section>
-
-                <Section title="About">
-                    <p className="text-[13px] text-muted-foreground">
-                        OmniReader {version} · reads EPUB and PDF books and CBZ or CBR comics, offline.
-                    </p>
-                </Section>
+                </div>
             </div>
+            <Outline parts={parts.map((p) => ({ id: p, label: p }))} />
         </div>
     );
 }

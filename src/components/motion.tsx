@@ -116,8 +116,8 @@ export function Segmented<T extends string>({
 }) {
     const slide = useSlideIndicator(value);
     return (
-        <div ref={slide.ref} role="group" aria-label={label} className={`relative flex gap-1 rounded-[10px] bg-[#7f7f7f1c] p-1 ${className}`}>
-            <SlideIndicator box={slide.box} animate={slide.animate} className="rounded-lg bg-[#7f7f7f38]" />
+        <div ref={slide.ref} role="group" aria-label={label} className={`relative flex gap-0.5 rounded-lg border border-hairline bg-card p-0.5 ${className}`}>
+            <SlideIndicator box={slide.box} animate={slide.animate} className="rounded-md border border-edge bg-tint" />
             {options.map((o) => (
                 <button
                     key={o.id}
@@ -125,7 +125,7 @@ export function Segmented<T extends string>({
                     onClick={(e) => onChange(o.id, e)}
                     aria-pressed={value === o.id}
                     data-active={value === o.id}
-                    className={`press relative min-h-9 flex-1 whitespace-nowrap rounded-lg px-3 text-[13px] ${value === o.id ? "font-medium" : "opacity-65"}`}
+                    className={`press relative min-h-8 flex-1 whitespace-nowrap rounded-md px-2 text-[13px] md:px-3 ${value === o.id ? "font-semibold text-brand" : "text-muted-foreground"}`}
                 >
                     {o.label}
                 </button>
@@ -232,7 +232,7 @@ export function useNarrow(): boolean {
  * A dialog: phones get a sheet that slides up, wider screens one that grows out of the middle.
  * What is inside arrives in order, 30ms apart.
  */
-export function Dialog({ open, onClose, label, children }: { open: boolean; onClose: () => void; label: string; children: ReactNode }) {
+export function Dialog({ open, onClose, label, wide, children }: { open: boolean; onClose: () => void; label: string; wide?: boolean; children: ReactNode }) {
     const narrow = useNarrow();
     const inside = useCallback((el: HTMLDivElement | null) => {
         if (!el || reducedMotion()) return;
@@ -266,7 +266,7 @@ export function Dialog({ open, onClose, label, children }: { open: boolean; onCl
                     <motion.div
                         role="dialog"
                         aria-label={label}
-                        className="relative w-full rounded-t-[22px] bg-card p-5 shadow-2xl md:max-w-sm md:rounded-2xl"
+                        className={`relative w-full rounded-t-[18px] border border-border bg-card p-5 shadow-2xl md:rounded-xl ${wide ? "md:max-w-xl" : "md:max-w-sm"}`}
                         style={{ paddingBottom: "max(1.25rem, env(safe-area-inset-bottom))" }}
                         initial={narrow ? { y: "100%" } : { opacity: 0, scale: 0.9 }}
                         animate={

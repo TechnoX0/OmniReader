@@ -3,10 +3,11 @@
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {
-    --font-sans: "Geist Variable", ui-sans-serif, system-ui, sans-serif;
-    --font-mono: "Geist Mono Variable", ui-monospace, "SFMono-Regular", monospace;
-    --font-serif: "Newsreader Variable", Georgia, "Times New Roman", serif;
+    --font-sans: "DM Sans Variable", "Segoe UI", ui-sans-serif, system-ui, sans-serif;
+    --font-mono: "JetBrains Mono Variable", ui-monospace, "SFMono-Regular", Consolas, monospace;
+    --font-serif: "Source Serif 4 Variable", Georgia, "Times New Roman", serif;
     --color-background: var(--background);
+    --color-panel: var(--panel);
     --color-foreground: var(--foreground);
     --color-popover: var(--popover);
     --color-card: var(--card);
@@ -20,47 +21,67 @@
     --color-destructive: var(--destructive);
     --color-border: var(--border);
     --color-hairline: var(--hairline);
-    --color-selected: var(--selected);
+    --color-tint: var(--tint);
+    --color-edge: var(--edge);
+    --color-dot: var(--dot);
 }
 
-/* Warm paper and ink by day, warm near-black by night, with one amber accent for the thing to press.
-   `brand` is the amber as text, dark enough to read on paper. */
+/* An editorial handbook: flat panels a shade off the page, hairlines, and one accent you can choose.
+   `primary` is the accent as a fill; `brand` is the accent as text and lines, dark enough to read on white.
+   The two accent values are set from the chosen preset (see lib/settings). */
 :root {
-    --hairline: #e2ddd2;
-    --selected: #fbf3de;
-    --background: #faf8f4;
-    --foreground: #1a1917;
+    --accent-fill: #f5c451;
+    --accent-ink: #855d00;
+    --background: #fbfbfa;
+    --panel: #f4f4f2;
+    --card: #ffffff;
     --popover: #ffffff;
-    --card: #f1ede4;
-    --brand: #8a5a00;
-    --primary: #f5a524;
-    --primary-foreground: #1a1917;
-    --secondary: #f1ede4;
-    --muted-foreground: #66615a;
-    --faint: #716d64;
-    --accent: #e9e4d8;
+    --secondary: #f0efec;
+    --accent: #ebeae6;
+    --hairline: #e3e2de;
+    --border: #cfcdc7;
+    --foreground: #1b1a18;
+    --muted-foreground: #585650;
+    --faint: #706d66;
+    --dot: #d9d7d1;
+    --brand: var(--accent-ink);
+    --primary: var(--accent-fill);
+    --primary-foreground: #19150a;
     --destructive: #c81e1e;
-    --border: #e2ddd2;
-    --positive: #1f7a3a;
+    --ok: #24704a;
+    --info: #2c5f9e;
+    --lav: #5c46a0;
+    --rose: #9c3f68;
 }
 
 .dark {
-    --hairline: #2a2824;
-    --selected: #191815;
-    --background: #0f0f0e;
-    --foreground: #ece7dc;
-    --popover: #1d1c19;
-    --card: #191815;
-    --brand: #f5a524;
-    --primary: #f5a524;
-    --primary-foreground: #1a1917;
-    --secondary: #222120;
-    --muted-foreground: #9d978c;
-    --faint: #8a857b;
-    --accent: #262522;
+    --background: #0d0d0d;
+    --panel: #111111;
+    --card: #141413;
+    --popover: #1a1a19;
+    --secondary: #1a1a19;
+    --accent: #222221;
+    --hairline: #262523;
+    --border: #393734;
+    --foreground: #e9e7e2;
+    --muted-foreground: #a19e96;
+    --faint: #86837b;
+    --dot: #2a2927;
+    --brand: var(--accent-fill);
+    --primary: var(--accent-fill);
+    --primary-foreground: #19150a;
     --destructive: #f87171;
-    --border: #2a2824;
-    --positive: #a3d9a5;
+    --ok: #74c69d;
+    --info: #8cb4e8;
+    --lav: #b9a4e8;
+    --rose: #e09cb8;
+}
+
+/* The selected fill and its border follow whatever the accent is here */
+:root,
+.dark {
+    --tint: color-mix(in srgb, var(--primary) 13%, transparent);
+    --edge: color-mix(in srgb, var(--brand) 55%, transparent);
 }
 
 /* Tell the browser which theme this is, so its own widgets (select menus, scrollbars) match */
@@ -142,7 +163,7 @@ body {
 /* Also in the base layer: a field that shows focus on its own frame can switch this off */
 @layer base {
     :focus-visible {
-        outline: 2px solid var(--primary);
+        outline: 2px solid var(--brand);
         outline-offset: 2px;
     }
 }
@@ -246,7 +267,7 @@ body {
     mix-blend-mode: normal;
 }
 
-/* A position slider with a round amber knob */
+/* A position slider with a round knob in the accent */
 input[type="range"].scrub {
     appearance: none;
     background: transparent;
@@ -257,7 +278,7 @@ input[type="range"].scrub {
 input[type="range"].scrub::-webkit-slider-runnable-track {
     height: var(--track, 4px);
     border-radius: 9999px;
-    background: linear-gradient(to right, #f5a524 var(--fill), var(--rail, var(--border)) var(--fill));
+    background: linear-gradient(to right, var(--primary) var(--fill), var(--rail, var(--border)) var(--fill));
 }
 input[type="range"].scrub::-webkit-slider-thumb {
     appearance: none;
@@ -265,11 +286,28 @@ input[type="range"].scrub::-webkit-slider-thumb {
     height: var(--knob, 14px);
     margin-top: calc((var(--track, 4px) - var(--knob, 14px)) / 2);
     border-radius: 50%;
-    background: #f5a524;
+    background: var(--primary);
+    border: 1px solid var(--brand);
     transition: scale var(--spring-dur) var(--ease-spring);
 }
 input[type="range"].scrub:active::-webkit-slider-thumb {
     scale: 1.3;
+}
+
+/* The small monospaced label over titles, on card headers and beside figures */
+@utility eyebrow {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    line-height: 1.4;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--faint);
+}
+
+/* A field of dots behind charts and timelines */
+@utility dots {
+    background-image: radial-gradient(var(--dot) 1px, transparent 1.2px);
+    background-size: 18px 18px;
 }
 
 /* People who ask their system for less motion get none: animations and transitions finish at once */

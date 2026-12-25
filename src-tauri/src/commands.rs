@@ -10,7 +10,7 @@ use tauri_plugin_fs::{FilePath, FsExt, OpenOptions};
 
 use crate::archive::{open_zip, read_entry};
 use crate::store::{now, Book, Bookmark, Highlight, Kind, LibraryData, Status, Store};
-use crate::{comic, epub};
+use crate::{comic, epub, series};
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -48,6 +48,51 @@ fn name_hint(raw: &str) -> String {
         Some((stem, ext)) if ext.len() <= 5 && !stem.is_empty() => stem.to_string(),
         _ => last,
     }
+}
+
+/// What the book is part of: what the file says, or else what its title suggests.
+/// An empty name means it is not part of a series.
+fn series_for(said: (Option<String>, Option<f32>), title: &str) -> (String, Option<f32>) {
+    let guess = series::from_title(title);
+    match said {
+        (Some(name), index) => (name, index.or_else(|| guess.and_then(|g| g.1))),
+        _ => guess.unwrap_or_default(),
+    }
+}
+
+/// Books added before series were read get theirs now, once
+fn fill_in_series(store: &Store) {
+    let missing: Vec<(String, String, Kind, String)> = store
+        .lock()
+        .books
+        .iter()
+        .filter(|b| b.series.is_none())
+        .map(|b| (b.id.clone(), b.file.clone(), b.kind, b.title.clone()))
+        .collect();
+    if missing.is_empty() {
+        return;
+    }
+    // Files are read without holding the lock
+    let found: Vec<(String, (String, Option<f32>))> = missing
+        .into_iter()
+        .map(|(id, file, kind, title)| {
+            let path = store.books_dir().join(file);
+            let said = match kind {
+                Kind::Epub => open_zip(&path).and_then(|mut z| epub::parse(&mut z)).map(|p| (p.series, p.series_index)),
+                Kind::Cbz => open_zip(&path).and_then(|mut z| comic::parse(&mut z)).map(|p| (p.series, p.series_index)),
+                Kind::Pdf => Ok((None, None)),
+            };
+            (id, series_for(said.unwrap_or_default(), &title))
+        })
+        .collect();
+    let mut data = store.lock();
+    for (id, (name, index)) in found {
+        if let Some(book) = data.books.iter_mut().find(|b| b.id == id && b.series.is_none()) {
+            book.series = Some(name);
+            book.series_index = index;
+        }
+    }
+    let _ = store.save(&data);
 }
 
 /// Decides what a file is by looking inside it, not by trusting its name.
@@ -119,18 +164,18 @@ fn import_one(app: &AppHandle, store: &Store, raw: &str, name: Option<&str>) -> 
         let id = uuid::Uuid::new_v4().to_string();
         let fallback_title = name_hint(name.filter(|n| !n.is_empty()).unwrap_or(raw));
 
-        let (title, author, cover, pages, rtl) = if kind == Kind::Pdf {
+        let (title, author, cover, pages, rtl, said) = if kind == Kind::Pdf {
             // The app reads a PDF's title, page count and cover itself, then calls finish_pdf
-            (None, None, None, None, false)
+            (None, None, None, None, false, (None, None))
         } else {
             let mut zip = open_zip(&tmp)?;
-            let (title, author, cover_entry, pages, rtl) = if kind == Kind::Epub {
+            let (title, author, cover_entry, pages, rtl, said) = if kind == Kind::Epub {
                 let p = epub::parse(&mut zip)?;
-                (p.title, p.author, p.cover, None, false)
+                (p.title, p.author, p.cover, None, false, (p.series, p.series_index))
             } else {
                 let p = comic::parse(&mut zip)?;
                 let first = p.pages.first().cloned();
-                (p.title, p.author, first, Some(p.pages.len() as u32), p.rtl)
+                (p.title, p.author, first, Some(p.pages.len() as u32), p.rtl, (p.series, p.series_index))
             };
             // A missing cover is not worth failing the import for
             let cover = cover_entry.and_then(|entry| {
@@ -140,8 +185,10 @@ fn import_one(app: &AppHandle, store: &Store, raw: &str, name: Option<&str>) -> 
                 fs::write(store.covers_dir().join(&name), bytes).ok()?;
                 Some(name)
             });
-            (title, author, cover, pages, rtl)
+            (title, author, cover, pages, rtl, said)
         };
+        let title = title.filter(|t| !t.is_empty()).unwrap_or(fallback_title);
+        let (series, series_index) = series_for(said, &title);
 
         let file = format!("{id}.{}", kind.extension());
         fs::rename(&tmp, store.books_dir().join(&file))
@@ -150,7 +197,7 @@ fn import_one(app: &AppHandle, store: &Store, raw: &str, name: Option<&str>) -> 
         Ok(Book {
             id,
             hash: hash.clone(),
-            title: title.filter(|t| !t.is_empty()).unwrap_or(fallback_title),
+            title,
             author: author.unwrap_or_default(),
             kind,
             file,
@@ -162,6 +209,8 @@ fn import_one(app: &AppHandle, store: &Store, raw: &str, name: Option<&str>) -> 
             position: None,
             pages,
             rtl,
+            series: Some(series),
+            series_index,
         })
     })();
 
@@ -179,8 +228,9 @@ fn import_one(app: &AppHandle, store: &Store, raw: &str, name: Option<&str>) -> 
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn list_library(store: State<'_, Store>) -> LibraryData {
+    fill_in_series(&store);
     store.lock().clone()
 }
 
@@ -226,6 +276,11 @@ pub fn finish_pdf(
     book.pages = Some(pages);
     if let Some(title) = title.filter(|t| !t.trim().is_empty()) {
         book.title = title.trim().to_string();
+        // The file's own title may say more about a series than its name did
+        if let Some((name, index)) = series::from_title(&book.title) {
+            book.series = Some(name);
+            book.series_index = index;
+        }
     }
     if let Some(author) = author.filter(|a| !a.trim().is_empty()) {
         book.author = author.trim().to_string();
@@ -255,9 +310,16 @@ pub fn remove_book(store: State<'_, Store>, id: String) -> Result<(), String> {
     store.save(&data)
 }
 
-/// Fixes a title or author the file got wrong
+/// Fixes what the file got wrong. An empty series takes the book out of its series.
 #[tauri::command]
-pub fn update_book_info(store: State<'_, Store>, id: String, title: String, author: String) -> Result<Book, String> {
+pub fn update_book_info(
+    store: State<'_, Store>,
+    id: String,
+    title: String,
+    author: String,
+    series: String,
+    series_index: Option<f32>,
+) -> Result<Book, String> {
     let title = title.trim().to_string();
     if title.is_empty() {
         return Err("The title can't be empty".into());
@@ -266,9 +328,21 @@ pub fn update_book_info(store: State<'_, Store>, id: String, title: String, auth
     let book = data.books.iter_mut().find(|b| b.id == id).ok_or("That book isn't in your library")?;
     book.title = title;
     book.author = author.trim().to_string();
+    book.series = Some(series.trim().to_string());
+    book.series_index = series_index.filter(|n| n.is_finite() && *n >= 0.0 && !series.trim().is_empty());
     let updated = book.clone();
     store.save(&data)?;
     Ok(updated)
+}
+
+/// Renames a series for all of its books at once, or with an empty name, splits it up
+#[tauri::command]
+pub fn rename_series(store: State<'_, Store>, ids: Vec<String>, name: String) -> Result<(), String> {
+    let mut data = store.lock();
+    for book in data.books.iter_mut().filter(|b| ids.contains(&b.id)) {
+        book.series = Some(name.trim().to_string());
+    }
+    store.save(&data)
 }
 
 #[tauri::command]
@@ -485,6 +559,7 @@ pub fn export_backup(store: State<'_, Store>, settings: Value) -> String {
             json!({
                 "hash": b.hash, "title": b.title, "author": b.author, "status": b.status,
                 "progress": b.progress, "position": b.position, "lastRead": b.last_read, "rtl": b.rtl,
+                "series": b.series, "seriesIndex": b.series_index,
             })
         })
         .collect();
@@ -531,6 +606,10 @@ struct BackupBook {
     last_read: Option<u64>,
     #[serde(default)]
     rtl: bool,
+    #[serde(default)]
+    series: Option<String>,
+    #[serde(default)]
+    series_index: Option<f32>,
 }
 
 #[derive(Deserialize)]
@@ -586,6 +665,11 @@ pub fn restore_backup(store: State<'_, Store>, json: String) -> Result<RestoreSu
         match data.books.iter_mut().find(|b| b.hash == saved.hash) {
             Some(book) => {
                 matched += 1;
+                // Older backups don't carry series, and leave them as they are
+                if saved.series.is_some() {
+                    book.series = saved.series;
+                    book.series_index = saved.series_index;
+                }
                 // The more recently read copy wins
                 if saved.last_read.unwrap_or(0) >= book.last_read.unwrap_or(0) {
                     book.status = saved.status;

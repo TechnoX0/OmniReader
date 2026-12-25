@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { AnimatePresence } from "motion/react";
+import { AnimatePresence, motion } from "motion/react";
+import { fade } from "@/lib/motion";
 import type { PDFDocumentLoadingTask, PDFDocumentProxy } from "pdfjs-dist";
 import {
     ArrowLeft,
@@ -22,6 +23,7 @@ import { useBackButton } from "@/lib/back";
 import { useReadingTime } from "@/lib/readingTime";
 import { useVolumeKeys } from "@/lib/volume";
 import { SwapIcon, useNarrow } from "./motion";
+import { NextVolume } from "./NextVolume";
 import { PdfPage } from "./PdfPage";
 import { PdfPanel } from "./PdfPanel";
 import { IconButton } from "./ui";
@@ -30,7 +32,20 @@ const MAX_ZOOM = 5;
 const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n));
 
 /** Reads anything made of pages: comics, whose pages are pictures, and PDFs, whose pages are drawn here */
-export function ComicReader({ book, start, onClose }: { book: Book; start: unknown | null; onClose: () => void }) {
+export function ComicReader({
+    book,
+    start,
+    onClose,
+    next,
+    onNext,
+}: {
+    book: Book;
+    start: unknown | null;
+    onClose: () => void;
+    /** The volume after this one, when there is one */
+    next?: Book;
+    onNext?: () => void;
+}) {
     const settings = useSettings();
     const isPdf = book.kind === "pdf";
     // PDFs and comics are read differently, so each keeps its own view
@@ -59,6 +74,12 @@ export function ComicReader({ book, start, onClose }: { book: Book; start: unkno
     const [marks, setMarks] = useState<Bookmark[]>([]);
     const [panel, setPanel] = useState(false);
     const [marked, setMarked] = useState(false);
+    /** Turned past the last page of a book that has a volume after it */
+    const [ended, setEnded] = useState(false);
+    const endedRef = useRef(ended);
+    endedRef.current = ended;
+    const nextRef = useRef(next);
+    nextRef.current = next;
 
     const scroller = useRef<HTMLDivElement>(null);
     const saveTimer = useRef<number | undefined>(undefined);
@@ -201,6 +222,16 @@ export function ComicReader({ book, start, onClose }: { book: Book; start: unkno
     const go = useCallback(
         (dir: 1 | -1) => {
             const max = Math.max(0, latest.current.total - 1);
+            // From the end page, back is the last page again and forward goes nowhere
+            if (endedRef.current) {
+                if (dir < 0) setEnded(false);
+                return;
+            }
+            // In the strip the end card follows the last page, so scrolling on reaches it
+            if (!strip && dir > 0 && nextRef.current && max > 0 && latest.current.page >= (cols === 2 ? pairStart(max) : max)) {
+                setEnded(true);
+                return;
+            }
             if (strip) {
                 const el = scroller.current;
                 if (el) el.scrollBy({ top: dir * el.clientHeight * 0.85, behavior: "smooth" });
@@ -219,6 +250,7 @@ export function ComicReader({ book, start, onClose }: { book: Book; start: unkno
     /** The slider and the Home and End keys: jump to a page */
     const jump = useCallback(
         (i: number) => {
+            setEnded(false);
             if (strip) {
                 setPage(i);
                 scrollToPage(i);
@@ -305,6 +337,7 @@ export function ComicReader({ book, start, onClose }: { book: Book; start: unkno
                 break;
             case "Escape":
                 if (panel) setPanel(false);
+                else if (ended) setEnded(false);
                 else close();
                 break;
         }
@@ -317,6 +350,13 @@ export function ComicReader({ book, start, onClose }: { book: Book; start: unkno
 
     useBackButton(true, close);
     useBackButton(panel, () => setPanel(false));
+    useBackButton(ended, () => setEnded(false));
+
+    const startNext = async () => {
+        window.clearTimeout(saveTimer.current);
+        if (dirty.current) await save();
+        onNext?.();
+    };
 
     // ---- mouse and touch ------------------------------------------------------------
     const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -450,7 +490,7 @@ export function ComicReader({ book, start, onClose }: { book: Book; start: unkno
         >
             {error ? (
                 <div className="flex h-full flex-col items-center justify-center gap-3 px-8 text-center">
-                    <p className="font-serif text-xl">This {isPdf ? "PDF" : "comic"} couldn't be opened</p>
+                    <p className="text-xl font-bold">This {isPdf ? "PDF" : "comic"} couldn't be opened</p>
                     <p className="max-w-sm text-[13px] text-white/60">{error}</p>
                     <button type="button" onClick={close} className="rounded-lg border border-white/30 px-4 py-2 text-[13px]">
                         Back to library
@@ -501,6 +541,17 @@ export function ComicReader({ book, start, onClose }: { book: Book; start: unkno
                                         )}
                                     </div>
                                 ))}
+                                {next ? (
+                                    // Its clicks are its own: they neither turn pages nor zoom
+                                    <div
+                                        className="dark flex justify-center px-5 py-16"
+                                        onClick={(e) => e.stopPropagation()}
+                                        onDoubleClick={(e) => e.stopPropagation()}
+                                        onPointerDown={(e) => e.stopPropagation()}
+                                    >
+                                        <NextVolume book={book} next={next} onStart={startNext} onBack={() => scrollToPage(last)} onShelf={close} />
+                                    </div>
+                                ) : null}
                             </div>
                         ) : pages && pages[page] ? (
                             cols === 2 ? (
@@ -542,7 +593,7 @@ export function ComicReader({ book, start, onClose }: { book: Book; start: unkno
                                     <List size={17} />
                                 </IconButton>
                                 <IconButton neutral label="Add bookmark" onClick={addMark}>
-                                    <SwapIcon showSecond={marked} first={<BookmarkIcon size={17} />} second={<Check size={17} className="text-[#f5a524]" />} />
+                                    <SwapIcon showSecond={marked} first={<BookmarkIcon size={17} />} second={<Check size={17} className="text-primary" />} />
                                 </IconButton>
                             </>
                         ) : null}
@@ -589,15 +640,29 @@ export function ComicReader({ book, start, onClose }: { book: Book; start: unkno
                             onChange={(e) => jump(Number(e.target.value) - 1)}
                             aria-label="Page"
                             className="h-1 flex-1 cursor-pointer"
-                            style={{ direction: rtl && !strip ? "rtl" : "ltr", accentColor: "#f5a524" }}
+                            style={{ direction: rtl && !strip ? "rtl" : "ltr", accentColor: "var(--primary)" }}
                         />
                         <span className="min-w-16 whitespace-nowrap text-right font-mono text-xs text-white/70">
                             {pageLabel} / {total}
                         </span>
                     </div>
 
+                    <AnimatePresence>
+                        {ended && next && !strip ? (
+                            <motion.div
+                                key="end"
+                                className="dark absolute inset-0 z-20 flex select-text items-center justify-center overflow-y-auto bg-[#0b0b0c] p-5 text-foreground"
+                                initial={{ opacity: 0 }}
+                                animate={{ opacity: 1, transition: fade.in }}
+                                exit={{ opacity: 0, transition: fade.out }}
+                            >
+                                <NextVolume book={book} next={next} onStart={startNext} onBack={() => setEnded(false)} onShelf={close} />
+                            </motion.div>
+                        ) : null}
+                    </AnimatePresence>
+
                     {!chrome && total > 0 ? (
-                        <div className="pointer-events-none absolute bottom-2 right-3 font-mono text-[11px] text-white/45">
+                        <div className="pointer-events-none absolute bottom-2 right-3 font-mono text-xs text-white/45">
                             {pageLabel} / {total}
                         </div>
                     ) : null}

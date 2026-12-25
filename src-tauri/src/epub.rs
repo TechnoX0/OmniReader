@@ -21,6 +21,9 @@ pub struct TocItem {
 pub struct Parsed {
     pub title: Option<String>,
     pub author: Option<String>,
+    /// The series the book says it is part of, and its number there
+    pub series: Option<String>,
+    pub series_index: Option<f32>,
     /// Path of the cover image inside the archive
     pub cover: Option<String>,
     /// Paths of the chapters, in reading order
@@ -91,6 +94,43 @@ fn first_text(doc: &Document, name: &str) -> Option<String> {
         .find(|n| is_el(n, name))
         .map(text_of)
         .filter(|s| !s.is_empty())
+}
+
+/// The series named in the package file: the EPUB 3 way, or the tags Calibre writes
+fn series_of(opf: &Document) -> (Option<String>, Option<f32>) {
+    let metas: Vec<Node> = opf.descendants().filter(|n| is_el(n, "meta")).collect();
+    let named = |name: &str| {
+        metas
+            .iter()
+            .find(|n| n.attribute("name") == Some(name))
+            .and_then(|n| n.attribute("content"))
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    };
+    if let Some(series) = named("calibre:series") {
+        return (Some(series.to_string()), named("calibre:series_index").and_then(|n| n.parse().ok()));
+    }
+    for n in metas.iter().filter(|n| n.attribute("property") == Some("belongs-to-collection")) {
+        let about = |property: &str| {
+            let id = n.attribute("id")?;
+            metas
+                .iter()
+                .find(|m| {
+                    m.attribute("property") == Some(property)
+                        && m.attribute("refines").and_then(|r| r.strip_prefix('#')) == Some(id)
+                })
+                .map(|m| text_of(*m))
+        };
+        // A "set" is a box of separate works, not a series
+        if about("collection-type").as_deref() == Some("set") {
+            continue;
+        }
+        let name = text_of(*n);
+        if !name.is_empty() {
+            return (Some(name), about("group-position").and_then(|p| p.parse().ok()));
+        }
+    }
+    (None, None)
 }
 
 fn walk_list(list: Node, level: u32, dir: &str, out: &mut Vec<TocItem>) {
@@ -241,9 +281,12 @@ pub fn parse(zip: &mut Zip) -> Result<Parsed, String> {
             .collect();
     }
 
+    let (series, series_index) = series_of(&opf);
     Ok(Parsed {
         title: first_text(&opf, "title"),
         author: first_text(&opf, "creator"),
+        series,
+        series_index,
         cover,
         spine,
         toc,
