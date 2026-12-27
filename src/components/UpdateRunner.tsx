@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { X } from "lucide-react";
 import { checkForUpdate, installFailureText, type AvailableUpdate } from "@/lib/update";
-import { GhostButton, IconButton, PrimaryButton } from "./ui";
+import { GhostButton, IconButton } from "./ui";
 
 const FIRST_CHECK_MS = 10_000;
 const CHECK_EVERY_MS = 6 * 60 * 60 * 1000;
@@ -58,7 +58,7 @@ export function UpdateRunner() {
     return (
         <div
             role="status"
-            className="animate-swap fixed bottom-4 right-4 z-50 w-[min(340px,calc(100vw-2rem))] rounded-xl border border-hairline bg-background p-4 shadow-lg"
+            className="animate-swap fixed bottom-4 right-4 z-50 w-[min(340px,calc(100vw-2rem))] rounded-(--r-dialog) border border-hairline bg-background p-4 shadow-lg"
             style={{ marginBottom: "env(safe-area-inset-bottom)" }}
         >
             <div className="flex items-start justify-between gap-3">
@@ -82,10 +82,9 @@ export function UpdateRunner() {
                       : "Your library and progress stay as they are."}
             </p>
             <div className="mt-3 flex gap-2">
-                <PrimaryButton onClick={install} disabled={state === "installing"}>
-                    {state === "failed" ? "Try again" : "Update"}
-                </PrimaryButton>
-                {state !== "installing" ? <GhostButton onClick={() => setUpdate(null)}>Later</GhostButton> : null}
+                <GhostButton onClick={install} disabled={state === "installing"}>
+                    {state === "failed" ? "Try again" : "Update now"}
+                </GhostButton>
             </div>
         </div>
     );

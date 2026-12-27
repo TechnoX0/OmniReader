@@ -45,7 +45,7 @@ export function IconButton({
             title={label}
             aria-pressed={active}
             onClick={onClick}
-            className={`press flex shrink-0 items-center justify-center rounded-[7px] border ${className.includes("size-") ? "" : "size-9"} ${tone} ${className}`}
+            className={`press flex shrink-0 items-center justify-center rounded-(--r-control) border ${className.includes("size-") ? "" : "size-(--h-control)"} ${tone} ${className}`}
         >
             {children}
         </button>
@@ -78,7 +78,7 @@ export function PrimaryButton({
             type="button"
             onClick={onClick}
             disabled={disabled}
-            className="press flex min-h-9 items-center justify-center gap-2 rounded-[7px] border border-[color-mix(in_srgb,var(--primary)_55%,var(--brand))] bg-primary px-4 text-[13px] font-bold text-primary-foreground hover:brightness-95 disabled:opacity-50"
+            className="press flex min-h-(--h-control) items-center justify-center gap-2 rounded-(--r-control) border border-[color-mix(in_srgb,var(--primary)_55%,var(--brand))] bg-primary px-4 text-[13px] font-bold text-primary-foreground hover:brightness-95 disabled:opacity-50"
         >
             {children}
         </button>
@@ -102,7 +102,7 @@ export function GhostButton({
             onClick={onClick}
             disabled={disabled}
             autoFocus={autoFocus}
-            className="press flex min-h-9 items-center justify-center gap-2 rounded-[7px] border border-border bg-card px-3.5 text-[13px] font-medium hover:border-faint disabled:opacity-50"
+            className="press flex min-h-(--h-control) items-center justify-center gap-2 rounded-(--r-control) border border-border bg-card px-3.5 text-[13px] font-medium hover:border-faint disabled:opacity-50"
         >
             {children}
         </button>
@@ -112,8 +112,9 @@ export function GhostButton({
 export function PageTitle({ title, sub }: { title: string; sub?: ReactNode }) {
     return (
         <div className="min-w-0">
-            <h1 className="border-l-[3px] border-primary pl-2.5 text-[23px] font-bold leading-tight tracking-tight md:pl-3 md:text-[27px]">{title}</h1>
-            {sub ? <p className="eyebrow mt-2 pl-[13px] md:pl-[15px]">{sub}</p> : null}
+            <h1 className="text-[23px] font-bold leading-tight tracking-tight md:text-[27px]">{title}</h1>
+            <span aria-hidden className="mt-2 block h-[3px] w-8 bg-primary" />
+            {sub ? <p className="eyebrow mt-2">{sub}</p> : null}
         </div>
     );
 }
@@ -121,7 +122,7 @@ export function PageTitle({ title, sub }: { title: string; sub?: ReactNode }) {
 export function Badge({ children, accent }: { children: ReactNode; accent?: boolean }) {
     return (
         <span
-            className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded border px-1.5 py-[3px] font-mono text-xs font-bold uppercase leading-none ${
+            className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-(--r-badge) border px-1.5 py-[3px] font-mono text-xs font-bold uppercase leading-none ${
                 accent ? "border-edge bg-tint text-brand" : "border-border bg-secondary text-muted-foreground"
             }`}
         >
@@ -130,17 +131,17 @@ export function Badge({ children, accent }: { children: ReactNode; accent?: bool
     );
 }
 
-/** A card's header strip: a label on the left, anything small on the right */
+/** A card's header: a label on the left, anything small on the right, and a line under them */
 export function Strip({ label, children }: { label: ReactNode; children?: ReactNode }) {
     return (
-        <div className="flex min-h-9 items-center justify-between gap-2.5 border-b border-hairline bg-panel px-3.5 py-1.5">
+        <div className="flex min-h-9 items-center justify-between gap-2.5 border-b border-hairline px-3.5 py-1.5">
             <span className="eyebrow truncate">{label}</span>
             {children}
         </div>
     );
 }
 
-export const CARD = "overflow-hidden rounded-[9px] border border-hairline bg-card";
+export const CARD = "overflow-hidden rounded-(--r-card) border border-hairline bg-card";
 
 /** A heading over a block of the page: its name, a rule, and perhaps a note */
 export function SectionHeader({ title, note }: { title: string; note?: ReactNode }) {
@@ -151,4 +152,51 @@ export function SectionHeader({ title, note }: { title: string; note?: ReactNode
             {note ? <span className="eyebrow shrink-0">{note}</span> : null}
         </div>
     );
+}
+
+/** Filters that narrow a list: one is on at a time. (Switching the parts of a page is Segmented's job.) */
+export function Chips<T extends string>({
+    value,
+    options,
+    onChange,
+    label,
+}: {
+    value: T;
+    options: { id: T; label: string }[];
+    onChange: (v: T) => void;
+    label: string;
+}) {
+    return (
+        <div role="group" aria-label={label} className="flex flex-wrap gap-1.5">
+            {options.map((o) => (
+                <button
+                    key={o.id}
+                    type="button"
+                    aria-pressed={value === o.id}
+                    onClick={() => onChange(o.id)}
+                    className={`press min-h-(--h-control) min-w-11 whitespace-nowrap rounded-(--r-control) border px-3 text-[13px] ${
+                        value === o.id ? "border-edge bg-tint font-semibold text-brand" : "border-hairline bg-card text-muted-foreground hover:border-faint"
+                    }`}
+                >
+                    {o.label}
+                </button>
+            ))}
+        </div>
+    );
+}
+
+/** A list or chart with nothing in it: what goes there, and the button that starts it */
+export function EmptyState({ title, children, action, className = "" }: { title: string; children?: ReactNode; action?: ReactNode; className?: string }) {
+    return (
+        <div className={`rounded-(--r-card) border border-dashed border-border px-6 py-10 text-center ${className}`}>
+            <h2 className="text-lg font-bold">{title}</h2>
+            {children ? <p className="mx-auto mt-2 max-w-sm text-[13px] leading-relaxed text-muted-foreground">{children}</p> : null}
+            {action ? <div className="mt-5 flex justify-center">{action}</div> : null}
+        </div>
+    );
+}
+
+/** Ruled paper over whatever of the page is left blank */
+export function Ground() {
+    return <div aria-hidden className="ground-ruled mt-3 flex-1" />;
 }

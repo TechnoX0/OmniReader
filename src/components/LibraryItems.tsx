@@ -34,9 +34,10 @@ const CHIP: Record<Status, string> = {
 export function StatusChip({ status, className = "" }: { status: Status; className?: string }) {
     return (
         <span
-            className={`shrink-0 whitespace-nowrap rounded-[5px] border border-[color-mix(in_srgb,var(--chip)_38%,transparent)] bg-[color-mix(in_srgb,var(--chip)_10%,transparent)] px-1.5 py-1 font-mono text-xs font-medium leading-none text-[var(--chip)] ${className}`}
+            className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-(--r-badge) border border-[color-mix(in_srgb,var(--chip)_38%,transparent)] bg-[color-mix(in_srgb,var(--chip)_10%,transparent)] px-1.5 py-1 font-mono text-xs font-medium leading-none text-[var(--chip)] ${className}`}
             style={{ "--chip": CHIP[status] } as React.CSSProperties}
         >
+            <span aria-hidden className="size-1.5 rounded-full bg-current" />
             {STATUS_LABEL[status]}
         </span>
     );
@@ -85,7 +86,7 @@ export function BookRow({ book, onOpen, onChanged, seriesNames, numbered }: Item
     const volume = numbered ? volumeLabel(book) : null;
     return (
         <div className="flex items-center gap-2 pr-1.5 hover:bg-secondary">
-            <button type="button" onClick={() => onOpen(book)} className="flex min-w-0 flex-1 items-center gap-3.5 py-2.5 pl-3.5 text-left">
+            <button type="button" onClick={() => onOpen(book)} className="flex min-w-0 flex-1 items-center gap-3.5 py-2.5 pl-3.5 text-left focus-visible:-outline-offset-2">
                 <span className="min-w-0 flex-1">
                     <span className="block truncate text-sm font-semibold">{book.title}</span>
                     <span className="block truncate font-mono text-xs text-faint">
@@ -93,7 +94,7 @@ export function BookRow({ book, onOpen, onChanged, seriesNames, numbered }: Item
                         {book.author || "Unknown author"} · {kindName(book)}
                     </span>
                 </span>
-                <StatusChip status={book.status} className="hidden sm:block" />
+                <StatusChip status={book.status} className="max-sm:hidden" />
                 <span className="w-14 shrink-0 text-right font-mono text-xs text-muted-foreground">{progressLabel(book)}</span>
             </button>
             <BookMenu book={book} onChanged={onChanged} seriesNames={seriesNames} className={menuLook} />
@@ -111,8 +112,8 @@ export function SeriesCard({ series, onOpen }: { series: Series; onOpen: () => v
     return (
         <button type="button" onClick={onOpen} aria-label={`Series ${series.name}, ${total} volumes`} className="press block w-full text-left">
             <div className="relative">
-                <div className="absolute inset-x-[10%] -top-[8px] h-4 rounded-t-[5px] border border-border bg-secondary" />
-                <div className="absolute inset-x-[5%] -top-[4px] h-4 rounded-t-[5px] border border-border bg-secondary" />
+                <div className="absolute inset-x-[10%] -top-[8px] h-4 rounded-t-(--r-badge) border border-border bg-secondary" />
+                <div className="absolute inset-x-[5%] -top-[4px] h-4 rounded-t-(--r-badge) border border-border bg-secondary" />
                 <Cover book={front} className="relative" />
                 <span className="absolute right-1.5 top-1.5">
                     <Badge>
@@ -139,7 +140,7 @@ export function SeriesRow({ series, onOpen }: { series: Series; onOpen: () => vo
             type="button"
             onClick={onOpen}
             aria-label={`Series ${series.name}, ${total} volumes`}
-            className="flex w-full items-center gap-3.5 py-2.5 pl-3.5 pr-[50px] text-left hover:bg-secondary"
+            className="flex w-full items-center gap-3.5 py-2.5 pl-3.5 pr-[50px] text-left hover:bg-secondary focus-visible:-outline-offset-2"
         >
             <span className="min-w-0 flex-1">
                 <span className="flex items-center gap-2 text-sm font-semibold">

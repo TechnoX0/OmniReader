@@ -10,9 +10,9 @@ export type Accent = "amber" | "sage" | "slate" | "rose" | "terracotta" | "laven
 export const ACCENTS: Record<Accent, { label: string; fill: string; ink: string }> = {
     amber: { label: "Amber", fill: "#f5c451", ink: "#855d00" },
     sage: { label: "Sage", fill: "#74c69d", ink: "#1f6b45" },
-    slate: { label: "Ice slate", fill: "#8cb4e8", ink: "#2c5c99" },
-    rose: { label: "Rose", fill: "#e09cb8", ink: "#96395f" },
-    terracotta: { label: "Terracotta", fill: "#e39b6d", ink: "#94481a" },
+    slate: { label: "Ice", fill: "#8cb4e8", ink: "#2c5c99" },
+    rose: { label: "Rose", fill: "#e09cb8", ink: "#933a61" },
+    terracotta: { label: "Terracotta", fill: "#e39b6d", ink: "#8a4217" },
     lavender: { label: "Lavender", fill: "#b9a4e8", ink: "#57419b" },
 };
 
@@ -49,7 +49,7 @@ export interface Settings {
 
 export const DEFAULT_SETTINGS: Settings = {
     theme: "system",
-    accent: "amber",
+    accent: "terracotta",
     seriesView: "timeline",
     reader: { mode: "paged", fontFamily: "serif", fontSize: 18, lineHeight: 1.7, margin: 28, theme: "auto", notes: null },
     comic: { fit: "width", mode: "page" },
@@ -73,7 +73,7 @@ export interface ReaderPalette {
 }
 
 export const READER_THEMES: Record<ReaderTheme, ReaderPalette> = {
-    light: { label: "Paper", dark: false, bg: "#fbfbfa", panel: "#f4f4f2", card: "#ffffff", line: "#e3e2de", line2: "#cfcdc7", fg: "#1b1a18", muted: "#585650", faint: "#706d66" },
+    light: { label: "Paper", dark: false, bg: "#fbfbfa", panel: "#f4f4f2", card: "#ffffff", line: "#e3e2de", line2: "#cfcdc7", fg: "#1b1a18", muted: "#585650", faint: "#6b6861" },
     sepia: { label: "Sepia", dark: false, bg: "#f4ecd8", panel: "#ede3cb", card: "#f8f1e0", line: "#dccfae", line2: "#c7b791", fg: "#3b2c1c", muted: "#65533a", faint: "#776447" },
     dark: { label: "Dark", dark: true, bg: "#0d0d0d", panel: "#111111", card: "#141413", line: "#262523", line2: "#393734", fg: "#e9e7e2", muted: "#a19e96", faint: "#86837b" },
     black: { label: "Black", dark: true, bg: "#000000", panel: "#000000", card: "#0c0c0c", line: "#1f1f1e", line2: "#333333", fg: "#cdcac3", muted: "#8d8a82", faint: "#7b786f" },
@@ -82,7 +82,7 @@ export const READER_THEMES: Record<ReaderTheme, ReaderPalette> = {
 /** A reader theme in the chosen accent: its colours, and `link`, the accent as it reads on that page */
 export function readerTheme(id: ReaderTheme, accent: Accent) {
     const t = READER_THEMES[id];
-    const { fill, ink } = ACCENTS[accent] ?? ACCENTS.amber;
+    const { fill, ink } = ACCENTS[accent] ?? ACCENTS.terracotta;
     return { ...t, fill, link: t.dark ? fill : ink };
 }
 

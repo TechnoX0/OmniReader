@@ -3,7 +3,7 @@ import { Bookmark as BookmarkIcon, X } from "lucide-react";
 import type { Bookmark, ComicPosition } from "@/lib/api";
 import { easeExit, fade, springs } from "@/lib/motion";
 import type { OutlineItem } from "@/lib/pdf";
-import { IconButton } from "./ui";
+import { GhostButton, IconButton } from "./ui";
 
 /** A PDF's contents and your bookmarks in it, in a drawer from the left */
 export function PdfPanel({
@@ -12,6 +12,7 @@ export function PdfPanel({
     page,
     onJump,
     onRemove,
+    onAdd,
     onClose,
 }: {
     outline: OutlineItem[];
@@ -20,14 +21,16 @@ export function PdfPanel({
     page: number;
     onJump: (page: number) => void;
     onRemove: (id: string) => void;
+    /** Bookmark the page you're on */
+    onAdd: () => void;
     onClose: () => void;
 }) {
     // The contents entry the current page falls under
     const current = outline.reduce((found, item, i) => (item.page <= page ? i : found), -1);
-    const heading = "px-4 pb-1 pt-4 text-xs text-white/45";
+    const heading = "eyebrow px-4 pb-1 pt-4";
 
     return (
-        <div className="absolute inset-0 z-20" role="dialog" aria-label="Contents and bookmarks">
+        <div className="dark absolute inset-0 z-20 text-foreground" role="dialog" aria-label="Contents and bookmarks">
             <motion.button
                 type="button"
                 aria-label="Close panel"
@@ -38,7 +41,7 @@ export function PdfPanel({
                 exit={{ opacity: 0, transition: fade.out }}
             />
             <motion.div
-                className="relative flex h-full w-[min(360px,90vw)] flex-col border-r border-white/10 bg-[#151413]"
+                className="relative flex h-full w-[min(360px,90vw)] flex-col border-r border-hairline bg-card"
                 initial={{ x: "-100%" }}
                 animate={{ x: 0, transition: springs.page }}
                 exit={{ x: "-100%", transition: { duration: 0.2, ease: easeExit } }}
@@ -58,11 +61,11 @@ export function PdfPanel({
                                 onClick={() => onJump((m.position as ComicPosition).page ?? 0)}
                                 className="press flex min-h-11 min-w-0 flex-1 items-center gap-2 px-4 py-2 text-left text-[13px]"
                             >
-                                <BookmarkIcon size={13} className="shrink-0 text-white/45" />
+                                <BookmarkIcon size={13} className="shrink-0 text-faint" />
                                 <span className="truncate">{m.label}</span>
                             </button>
-                            <IconButton neutral label="Remove bookmark" onClick={() => onRemove(m.id)} className="size-8">
-                                <X size={13} className="text-white/45" />
+                            <IconButton neutral label="Remove bookmark" onClick={() => onRemove(m.id)} className="tap size-8">
+                                <X size={13} className="text-faint" />
                             </IconButton>
                         </div>
                     ))}
@@ -72,17 +75,22 @@ export function PdfPanel({
                             key={i}
                             type="button"
                             onClick={() => onJump(item.page)}
-                            className={`press flex min-h-11 w-full items-center gap-3 py-2 pr-4 text-left text-[13px] ${i === current ? "bg-white/5 text-primary" : ""}`}
+                            className={`press flex min-h-11 w-full items-center gap-3 py-2 pr-4 text-left text-[13px] ${i === current ? "bg-tint font-semibold text-brand" : "hover:bg-secondary"}`}
                             style={{ paddingLeft: 16 + Math.min(item.level, 4) * 16 }}
                         >
                             <span className="min-w-0 flex-1 truncate">{item.label}</span>
-                            <span className="font-mono text-xs text-white/40">{item.page + 1}</span>
+                            <span className="font-mono text-xs text-faint">{item.page + 1}</span>
                         </button>
                     ))}
                     {!outline.length && !marks.length ? (
-                        <p className="px-4 py-3 text-[13px] leading-relaxed text-white/55">
-                            This PDF has no table of contents. Pages you bookmark will show up here.
-                        </p>
+                        <div className="mx-4 rounded-(--r-card) border border-dashed border-border px-4 py-6 text-center">
+                            <p className="text-[13px] leading-relaxed text-muted-foreground">
+                                This PDF has no table of contents. Pages you bookmark will show up here.
+                            </p>
+                            <div className="mt-4 flex justify-center">
+                                <GhostButton onClick={onAdd}>Bookmark this page</GhostButton>
+                            </div>
+                        </div>
                     ) : null}
                 </div>
             </motion.div>

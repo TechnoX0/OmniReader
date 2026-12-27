@@ -24,14 +24,21 @@
     --color-tint: var(--tint);
     --color-edge: var(--edge);
     --color-dot: var(--dot);
+    --color-warn: var(--warn);
 }
 
-/* An editorial handbook: flat panels a shade off the page, hairlines, and one accent you can choose.
-   `primary` is the accent as a fill; `brand` is the accent as text and lines, dark enough to read on white.
-   The two accent values are set from the chosen preset (see lib/settings). */
+/* The family look (docs/app-style-guide.md), in the "Archive" mix: warm paper, sharp corners, hairlines
+   and one accent you can choose. `primary` is the accent as a fill; `brand` is the accent as text and
+   lines, dark enough to read on white. The two accent values are set from the chosen preset
+   (see lib/settings). */
 :root {
-    --accent-fill: #f5c451;
-    --accent-ink: #855d00;
+    --accent-fill: #e39b6d;
+    --accent-ink: #8a4217;
+    --r-card: 3px;
+    --r-control: 2px;
+    --r-badge: 2px;
+    --r-dialog: 4px;
+    --h-control: 36px;
     --background: #fbfbfa;
     --panel: #f4f4f2;
     --card: #ffffff;
@@ -42,16 +49,17 @@
     --border: #cfcdc7;
     --foreground: #1b1a18;
     --muted-foreground: #585650;
-    --faint: #706d66;
+    --faint: #6b6861;
     --dot: #d9d7d1;
     --brand: var(--accent-ink);
     --primary: var(--accent-fill);
     --primary-foreground: #19150a;
-    --destructive: #c81e1e;
-    --ok: #24704a;
-    --info: #2c5f9e;
+    --destructive: #c01c1c;
+    --warn: #855d00;
+    --ok: #1f6b45;
+    --info: #2c5c99;
     --lav: #5c46a0;
-    --rose: #9c3f68;
+    --rose: #933a61;
 }
 
 .dark {
@@ -71,6 +79,7 @@
     --primary: var(--accent-fill);
     --primary-foreground: #19150a;
     --destructive: #f87171;
+    --warn: #f5c451;
     --ok: #74c69d;
     --info: #8cb4e8;
     --lav: #b9a4e8;
@@ -304,10 +313,38 @@ input[type="range"].scrub:active::-webkit-slider-thumb {
     color: var(--faint);
 }
 
-/* A field of dots behind charts and timelines */
-@utility dots {
-    background-image: radial-gradient(var(--dot) 1px, transparent 1.2px);
-    background-size: 18px 18px;
+/* Ruled paper, for blank space. Never behind words. */
+@utility ground-ruled {
+    background-image: linear-gradient(var(--hairline) 1px, transparent 1px);
+    background-size: 100% 28px;
+}
+
+/* Phones: a small control keeps its look and takes a 44px touch */
+@utility tap {
+    @media (max-width: 767px) {
+        position: relative;
+        &::after {
+            content: "";
+            position: absolute;
+            inset: calc((100% - 44px) / 2);
+        }
+    }
+}
+
+/* Phones: controls are 44px tall, and fields have 16px text so the screen doesn't zoom in on them.
+   Outside the layers, so it wins over the size a component asks for. */
+@media (max-width: 767px) {
+    :root {
+        --h-control: 44px;
+    }
+    input:not([type="range"]),
+    select,
+    textarea {
+        font-size: 16px;
+    }
+    input[type="range"] {
+        min-height: 44px;
+    }
 }
 
 /* People who ask their system for less motion get none: animations and transitions finish at once */

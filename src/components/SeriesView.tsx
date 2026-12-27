@@ -42,18 +42,15 @@ function RenameForm({ series, onClose, onDone }: { series: Series; onClose: () =
                     value={name}
                     onChange={(e) => setName(e.target.value)}
                     autoFocus
-                    className="mt-1 w-full rounded-lg border border-border bg-transparent px-3 py-2 text-[13px] text-foreground outline-none focus:border-foreground/40"
+                    className="mt-1 h-(--h-control) w-full rounded-(--r-control) border border-hairline bg-card px-3 text-[13px] text-foreground outline-none focus:border-edge"
                 />
             </label>
             {error ? <p className="mt-3 text-[13px] text-destructive">{error}</p> : null}
             <div className="mt-5 flex flex-wrap items-center justify-between gap-2">
-                <button type="button" onClick={() => apply("")} className="press text-[13px] text-destructive hover:underline">
+                <button type="button" onClick={() => apply("")} className="press min-h-(--h-control) text-[13px] text-destructive hover:underline">
                     Ungroup these books
                 </button>
-                <div className="flex gap-2">
-                    <GhostButton onClick={onClose}>Cancel</GhostButton>
-                    <PrimaryButton onClick={() => name.trim() && apply(name)}>Save</PrimaryButton>
-                </div>
+                <PrimaryButton onClick={() => name.trim() && apply(name)}>Save</PrimaryButton>
             </div>
         </form>
     );
@@ -145,7 +142,7 @@ export function SeriesView({
                                 }`}
                             />
                             <div className={`flex items-center pr-1.5 ${CARD} ${b.id === next.id ? "border-edge" : ""}`}>
-                                <button type="button" onClick={() => onOpen(b)} className="flex min-w-0 flex-1 items-center gap-3.5 p-3 text-left hover:bg-secondary">
+                                <button type="button" onClick={() => onOpen(b)} className="flex min-w-0 flex-1 items-center gap-3.5 p-3 text-left hover:bg-secondary focus-visible:-outline-offset-2">
                                     <span className="w-12 shrink-0">
                                         <Cover book={b} />
                                     </span>
@@ -157,7 +154,7 @@ export function SeriesView({
                                         </span>
                                         {b.status === "reading" && b.lastRead ? <ProgressBar value={b.progress} className="mt-1.5 h-[3px] max-w-[260px]" /> : null}
                                     </span>
-                                    <StatusChip status={b.status} className="hidden sm:block" />
+                                    <StatusChip status={b.status} className="max-sm:hidden" />
                                 </button>
                                 <BookMenu book={b} onChanged={onChanged} seriesNames={seriesNames} className="shrink-0 text-faint hover:bg-secondary hover:text-foreground" />
                             </div>

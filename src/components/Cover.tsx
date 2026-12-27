@@ -15,14 +15,15 @@ function clothFor(title: string): string {
  */
 export function Cover({ book, className = "" }: { book: Book; className?: string }) {
     return (
-        <div data-morph={book.id} className={`@container aspect-[2/3] overflow-hidden rounded-[5px] border border-border ${className}`}>
+        <div data-morph={book.id} className={`@container aspect-[2/3] overflow-hidden rounded-(--r-badge) border border-border ${className}`}>
             {book.cover ? (
                 <img src={coverUrl(book.cover)} alt="" loading="lazy" draggable={false} className="size-full bg-secondary object-cover" />
             ) : (
                 <div className="size-full p-[7cqw]" style={{ background: clothFor(book.title) }}>
-                    <div className="flex size-full flex-col items-center justify-between gap-[4cqw] rounded-[3px] border border-[#f6f1e759] px-[5cqw] py-[11cqw] text-center text-[#f6f1e7]">
-                        <span className="line-clamp-5 max-w-full break-words font-serif text-[13cqw] leading-[1.2]">{book.title}</span>
-                        <span className="line-clamp-2 max-w-full text-[max(9px,7.5cqw)] leading-tight">{book.author}</span>
+                    <div className="flex size-full flex-col items-center justify-between gap-[4cqw] rounded-(--r-badge) border border-[#f6f1e759] px-[5cqw] py-[11cqw] text-center text-[#f6f1e7] @max-[84px]:justify-center @max-[84px]:px-0">
+                        <span aria-hidden className="hidden font-serif text-lg @max-[84px]:block">{book.seriesIndex ?? book.title.trim().charAt(0)}</span>
+                        <span className="line-clamp-5 max-w-full break-words font-serif text-[max(12px,13cqw)] leading-[1.2] @max-[84px]:hidden">{book.title}</span>
+                        <span className="line-clamp-2 max-w-full text-[max(12px,7.5cqw)] leading-tight @max-[84px]:hidden">{book.author}</span>
                     </div>
                 </div>
             )}

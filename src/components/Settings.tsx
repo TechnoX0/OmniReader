@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
-import { ChevronRight } from "lucide-react";
+import { ArrowLeft } from "lucide-react";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { readTextFile, writeTextFile } from "@tauri-apps/plugin-fs";
 import { api, errorMessage } from "@/lib/api";
+import { commitRemoval } from "@/lib/undo";
 import { ACCENTS, applySettings, getSettings, updateSettings, useSettings, type Accent, type AppTheme } from "@/lib/settings";
 import {
     checkFailureText,
@@ -13,9 +14,9 @@ import {
     type AvailableUpdate,
 } from "@/lib/update";
 import { pressPoint, revealTheme } from "@/lib/motion";
-import { Segmented, useCascade, useNarrow } from "./motion";
+import { Segmented, useCascade } from "./motion";
 import { Outline } from "./Outline";
-import { Badge, CARD, GhostButton, PageTitle, PrimaryButton, Strip } from "./ui";
+import { Badge, CARD, GhostButton, Ground, PageTitle, PrimaryButton, Strip } from "./ui";
 
 const onPhone = onAndroid;
 
@@ -31,7 +32,7 @@ function Section({ title, badge, children }: { title: string; badge?: string; ch
 /** The accent presets, as dots of their colour */
 function Swatches({ value }: { value: Accent }) {
     return (
-        <div role="group" aria-label="Accent colour" className="flex flex-wrap gap-2.5">
+        <div role="group" aria-label="Accent colour" className="flex flex-wrap gap-2.5 max-md:gap-4 max-md:py-2">
             {(Object.keys(ACCENTS) as Accent[]).map((id) => (
                 <button
                     key={id}
@@ -40,7 +41,7 @@ function Swatches({ value }: { value: Accent }) {
                     title={ACCENTS[id].label}
                     aria-pressed={value === id}
                     onClick={() => updateSettings({ accent: id })}
-                    className={`press size-7 rounded-full border border-black/25 ${value === id ? "ring-2 ring-foreground ring-offset-2 ring-offset-card" : ""}`}
+                    className={`press tap size-7 rounded-full border border-black/25 ${value === id ? "ring-2 ring-foreground ring-offset-2 ring-offset-card" : ""}`}
                     style={{ background: ACCENTS[id].fill }}
                 />
             ))}
@@ -48,9 +49,8 @@ function Swatches({ value }: { value: Accent }) {
     );
 }
 
-export function Settings({ onChanged, onStats }: { onChanged: () => void; onStats: () => void }) {
+export function Settings({ onChanged, onBack }: { onChanged: () => void; onBack?: () => void }) {
     const settings = useSettings();
-    const narrow = useNarrow();
     const cascade = useCascade();
     const [message, setMessage] = useState<string | null>(null);
     const [version, setVersion] = useState("");
@@ -132,6 +132,7 @@ export function Settings({ onChanged, onStats }: { onChanged: () => void; onStat
                 filters: [{ name: "OmniReader backup", extensions: ["json"] }],
             });
             if (!path) return;
+            await commitRemoval();
             await writeTextFile(path, await api.exportBackup(getSettings()));
             setMessage("Backup saved.");
         } catch (e) {
@@ -147,6 +148,7 @@ export function Settings({ onChanged, onStats }: { onChanged: () => void; onStat
                 filters: [{ name: "OmniReader backup", extensions: ["json"] }],
             });
             if (!path || Array.isArray(path)) return;
+            await commitRemoval();
             const summary = await api.restoreBackup(await readTextFile(path));
             if (summary.settings) applySettings(summary.settings);
             onChanged();
@@ -173,18 +175,18 @@ export function Settings({ onChanged, onStats }: { onChanged: () => void; onStat
 
     return (
         <div className="flex min-h-full">
-            <div className="min-w-0 flex-1">
-                <div className="mx-auto max-w-3xl px-4 py-4 md:px-9 md:py-7">
+            <div className="flex min-w-0 flex-1 flex-col">
+                <div className="mx-auto w-full max-w-3xl px-4 py-4 md:px-9 md:py-7">
+                    {onBack ? (
+                        <div className="mb-4 flex">
+                            <GhostButton onClick={onBack}>
+                                <ArrowLeft size={15} />
+                                More
+                            </GhostButton>
+                        </div>
+                    ) : null}
                     <PageTitle title="Settings" sub={version ? `OmniReader ${version} · works offline` : null} />
                     <div ref={cascade} className="mt-5 flex flex-col gap-3">
-                        {narrow ? (
-                            <section className={CARD}>
-                                <button type="button" onClick={onStats} className="press flex min-h-12 w-full items-center justify-between px-3.5 text-[13px] font-semibold">
-                                    Reading stats
-                                    <ChevronRight size={16} className="text-faint" />
-                                </button>
-                            </section>
-                        ) : null}
                         <Section title="Appearance">
                             <div className="flex flex-wrap items-center justify-between gap-3">
                                 <span className="text-[13px]">Theme</span>
@@ -215,7 +217,7 @@ export function Settings({ onChanged, onStats }: { onChanged: () => void; onStat
                                         aria-checked={settings.volumeKeys}
                                         aria-label="Turn pages with the volume buttons"
                                         onClick={() => updateSettings({ volumeKeys: !settings.volumeKeys })}
-                                        className={`relative h-[22px] w-[38px] shrink-0 rounded-full transition-colors ${settings.volumeKeys ? "bg-primary" : "bg-border"}`}
+                                        className={`tap relative h-[22px] w-[38px] shrink-0 rounded-full transition-colors ${settings.volumeKeys ? "bg-primary" : "bg-border"}`}
                                     >
                                         <span
                                             className={`absolute left-[3px] top-[3px] size-4 rounded-full transition-[translate,background-color] ${
@@ -232,7 +234,7 @@ export function Settings({ onChanged, onStats }: { onChanged: () => void; onStat
                                     when the app opens and when you come back to it. The originals stay where they are.
                                 </p>
                                 {settings.watchFolder ? (
-                                    <p className="mb-3 inline-block break-all rounded-md border border-hairline bg-panel px-2 py-1 font-mono text-xs">
+                                    <p className="mb-3 inline-block break-all rounded-(--r-control) border border-hairline bg-panel px-2 py-1 font-mono text-xs">
                                         {settings.watchFolder}
                                     </p>
                                 ) : null}
@@ -307,6 +309,7 @@ export function Settings({ onChanged, onStats }: { onChanged: () => void; onStat
                         </Section>
                     </div>
                 </div>
+                <Ground />
             </div>
             <Outline parts={parts.map((p) => ({ id: p, label: p }))} />
         </div>

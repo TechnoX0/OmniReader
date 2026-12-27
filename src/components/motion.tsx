@@ -1,11 +1,13 @@
 // The moving pieces, ported from OmniApp: a highlight that slides between items, icons that trade
 // places, numbers that roll like a counter, and dialogs, sheets and drawers on the app's springs.
 
-import { AnimatePresence, animate, motion, useMotionValue, useTransform } from "motion/react";
+import { AnimatePresence, animate, motion, useDragControls, useMotionValue, useTransform, type PanInfo } from "motion/react";
+import { X } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useBackButton } from "@/lib/back";
 import { easeExit, fade, reducedMotion, springs } from "@/lib/motion";
+import { IconButton } from "./ui";
 
 interface Box {
     x: number;
@@ -116,8 +118,8 @@ export function Segmented<T extends string>({
 }) {
     const slide = useSlideIndicator(value);
     return (
-        <div ref={slide.ref} role="group" aria-label={label} className={`relative flex gap-0.5 rounded-lg border border-hairline bg-card p-0.5 ${className}`}>
-            <SlideIndicator box={slide.box} animate={slide.animate} className="rounded-md border border-edge bg-tint" />
+        <div ref={slide.ref} role="group" aria-label={label} className={`relative flex gap-0.5 rounded-(--r-control) border border-hairline bg-card p-0.5 ${className}`}>
+            <SlideIndicator box={slide.box} animate={slide.animate} className="rounded-(--r-control) border border-edge bg-tint" />
             {options.map((o) => (
                 <button
                     key={o.id}
@@ -125,7 +127,7 @@ export function Segmented<T extends string>({
                     onClick={(e) => onChange(o.id, e)}
                     aria-pressed={value === o.id}
                     data-active={value === o.id}
-                    className={`press relative min-h-8 flex-1 whitespace-nowrap rounded-md px-2 text-[13px] md:px-3 ${value === o.id ? "font-semibold text-brand" : "text-muted-foreground"}`}
+                    className={`press relative min-h-[calc(var(--h-control)-6px)] flex-1 whitespace-nowrap rounded-(--r-control) px-2 text-[13px] max-md:min-h-11 md:px-3 ${value === o.id ? "font-semibold text-brand" : "text-muted-foreground"}`}
                 >
                     {o.label}
                 </button>
@@ -228,12 +230,51 @@ export function useNarrow(): boolean {
     return narrow;
 }
 
+/** Lets a sheet be pulled down to close it: spread the result on its `motion` element */
+export function useSwipeDown(onClose: () => void, active: boolean) {
+    const controls = useDragControls();
+    if (!active) return {};
+    return {
+        drag: "y" as const,
+        dragControls: controls,
+        dragListener: false,
+        dragConstraints: { top: 0, bottom: 0 },
+        dragElastic: { top: 0, bottom: 0.8 },
+        onDragEnd: (_: unknown, info: PanInfo) => {
+            if (info.offset.y > 90 || info.velocity.y > 600) onClose();
+        },
+        onPointerDown: (e: React.PointerEvent) => {
+            // A drag that starts on a control, or on text that scrolls, belongs to that
+            if (!(e.target as Element).closest("button, input, textarea, select, a, pre")) controls.start(e);
+        },
+    };
+}
+
+/** The bar at the top of a sheet that says it can be pulled down */
+export const GrabHandle = () => <span aria-hidden className="mx-auto -mt-2 mb-3 block h-1 w-9 rounded-full bg-border md:hidden" />;
+
 /**
  * A dialog: phones get a sheet that slides up, wider screens one that grows out of the middle.
- * What is inside arrives in order, 30ms apart.
+ * What is inside arrives in order, 30ms apart. It closes with its X, Esc, a tap outside or, on a
+ * phone, a swipe down. A confirmation that has its own Cancel passes `closeButton={false}`.
  */
-export function Dialog({ open, onClose, label, wide, children }: { open: boolean; onClose: () => void; label: string; wide?: boolean; children: ReactNode }) {
+export function Dialog({
+    open,
+    onClose,
+    label,
+    wide,
+    closeButton = true,
+    children,
+}: {
+    open: boolean;
+    onClose: () => void;
+    label: string;
+    wide?: boolean;
+    closeButton?: boolean;
+    children: ReactNode;
+}) {
     const narrow = useNarrow();
+    const swipe = useSwipeDown(onClose, narrow);
     const inside = useCallback((el: HTMLDivElement | null) => {
         if (!el || reducedMotion()) return;
         Array.from(el.children).forEach((child, i) => {
@@ -266,7 +307,8 @@ export function Dialog({ open, onClose, label, wide, children }: { open: boolean
                     <motion.div
                         role="dialog"
                         aria-label={label}
-                        className={`relative w-full rounded-t-[18px] border border-border bg-card p-5 shadow-2xl md:rounded-xl ${wide ? "md:max-w-xl" : "md:max-w-sm"}`}
+                        className={`relative w-full rounded-t-(--r-dialog) border border-border bg-card p-5 shadow-2xl max-md:touch-none md:rounded-(--r-dialog) ${wide ? "md:max-w-xl" : "md:max-w-sm"} ${closeButton ? "[&_h2]:pr-10" : ""}`}
+                        {...swipe}
                         style={{ paddingBottom: "max(1.25rem, env(safe-area-inset-bottom))" }}
                         initial={narrow ? { y: "100%" } : { opacity: 0, scale: 0.9 }}
                         animate={
@@ -280,7 +322,13 @@ export function Dialog({ open, onClose, label, wide, children }: { open: boolean
                                 : { opacity: 0, scale: 0.96, transition: { duration: 0.16, ease: easeExit } }
                         }
                     >
+                        <GrabHandle />
                         <div ref={inside}>{children}</div>
+                        {closeButton ? (
+                            <IconButton label="Close" onClick={onClose} className="absolute right-2 top-3 size-11 md:right-3 md:top-3 md:size-9">
+                                <X size={16} />
+                            </IconButton>
+                        ) : null}
                     </motion.div>
                 </div>
             ) : null}

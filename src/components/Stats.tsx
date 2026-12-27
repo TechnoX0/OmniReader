@@ -2,7 +2,7 @@ import { useMemo } from "react";
 import { ArrowLeft } from "lucide-react";
 import type { Library } from "@/lib/api";
 import { Odometer, useCascade } from "./motion";
-import { Badge, CARD, GhostButton, PageTitle, Strip } from "./ui";
+import { Badge, CARD, EmptyState, GhostButton, PageTitle, Strip } from "./ui";
 
 const pad = (n: number) => String(n).padStart(2, "0");
 const dayKey = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -47,13 +47,16 @@ export function streaks(days: Record<string, number>, today = new Date()): { cur
     return { current, longest: Math.max(longest, current) };
 }
 
-function Figure({ value, label }: { value: string; label: string }) {
+const dayCount = (n: number) => `${n} ${n === 1 ? "day" : "days"}`;
+
+function Figure({ value, label, note }: { value: string; label: string; note: string }) {
     return (
         <div className={`${CARD} px-3.5 py-3`}>
             <div className="eyebrow">{label}</div>
             <div className="mt-1.5 text-[25px] font-bold leading-tight tracking-tight">
                 <Odometer text={value} />
             </div>
+            <div className="mt-1 font-mono text-xs text-faint">{note}</div>
         </div>
     );
 }
@@ -65,7 +68,7 @@ function scale(tallest: number): { top: number; lines: number[] } {
     return { top, lines: Array.from({ length: top / step }, (_, i) => (i + 1) * step) };
 }
 
-export function Stats({ data, onBack }: { data: Library; onBack?: () => void }) {
+export function Stats({ data, onBack, onLibrary }: { data: Library; onBack?: () => void; onLibrary: () => void }) {
     const cascade = useCascade();
     const stats = useMemo(() => {
         const today = new Date();
@@ -88,11 +91,12 @@ export function Stats({ data, onBack }: { data: Library; onBack?: () => void }) 
             total,
             week,
             today: days[dayKey(today)] ?? 0,
+            yesterday: days[dayKey(addDays(today, -1))] ?? 0,
+            daysRead: Object.values(days).filter((s) => s >= READ_DAY).length,
             recent,
             ...streaks(days, today),
             finished: data.books.filter((b) => b.status === "completed").length,
             reading: data.books.filter((b) => b.status === "reading").length,
-            highlights: data.highlights.length,
         };
     }, [data]);
 
@@ -104,26 +108,39 @@ export function Stats({ data, onBack }: { data: Library; onBack?: () => void }) 
                 <div className="mb-4 flex">
                     <GhostButton onClick={onBack}>
                         <ArrowLeft size={15} />
-                        Settings
+                        More
                     </GhostButton>
                 </div>
             ) : null}
             <PageTitle title="Stats" sub="Time counts while a book is open and you're reading" />
 
             <div className="mt-5 grid grid-cols-2 gap-2.5 sm:grid-cols-3">
-                <Figure value={duration(stats.today)} label="Today" />
-                <Figure value={duration(stats.week)} label="Last 7 days" />
-                <Figure value={duration(stats.total)} label="All time" />
-                <Figure value={`${stats.current} ${stats.current === 1 ? "day" : "days"}`} label="Current streak" />
-                <Figure value={`${stats.longest} ${stats.longest === 1 ? "day" : "days"}`} label="Longest streak" />
-                <Figure value={String(stats.finished)} label="Finished" />
+                <Figure value={duration(stats.today)} label="Today" note={`${duration(stats.yesterday)} yesterday`} />
+                <Figure value={duration(stats.week)} label="Last 7 days" note={`${duration(stats.week / 7)} a day`} />
+                <Figure value={duration(stats.total)} label="All time" note={stats.daysRead ? `over ${dayCount(stats.daysRead)}` : "no days yet"} />
+                <Figure
+                    value={dayCount(stats.current)}
+                    label="Current streak"
+                    note={stats.current && stats.today < READ_DAY ? "read today to keep it" : "a minute a day counts"}
+                />
+                <Figure
+                    value={dayCount(stats.longest)}
+                    label="Longest streak"
+                    note={stats.current && stats.current === stats.longest ? "still going" : "your best run"}
+                />
+                <Figure value={String(stats.finished)} label="Finished" note={`${stats.reading} in progress`} />
             </div>
 
             <section className={`mt-6 ${CARD}`}>
                 <Strip label="Last 14 days">
                     <Badge>Minutes</Badge>
                 </Strip>
-                <div className="dots px-3.5 pb-2.5 pt-5">
+                {stats.total === 0 ? (
+                    <EmptyState title="No reading time yet" className="m-3.5" action={<GhostButton onClick={onLibrary}>Pick a book to read</GhostButton>}>
+                        Each day you read shows up here as a bar.
+                    </EmptyState>
+                ) : (
+                <div className="px-3.5 pb-2.5 pt-5">
                     <div className="relative ml-9 h-40 border-b border-border" role="img" aria-label="Minutes read per day over the last 14 days">
                         {lines.map((m) => (
                             <div key={m} className="absolute inset-x-0 border-t border-dashed border-hairline" style={{ bottom: `${(m / top) * 100}%` }}>
@@ -134,7 +151,7 @@ export function Stats({ data, onBack }: { data: Library; onBack?: () => void }) 
                             {stats.recent.map((d, i) => (
                                 <div key={d.key} tabIndex={0} className="group relative flex h-full flex-1 items-end justify-center outline-offset-0 hover:bg-secondary">
                                     <div
-                                        className="grow-y w-full max-w-6 rounded-t bg-[color-mix(in_srgb,var(--primary)_55%,var(--brand))]"
+                                        className="grow-y w-full max-w-6 rounded-t-(--r-badge) bg-[color-mix(in_srgb,var(--primary)_55%,var(--brand))]"
                                         style={{
                                             height: `${(d.seconds / 60 / top) * 100}%`,
                                             minHeight: d.seconds ? 3 : 0,
@@ -142,7 +159,7 @@ export function Stats({ data, onBack }: { data: Library; onBack?: () => void }) 
                                         }}
                                     />
                                     <span
-                                        className={`pointer-events-none absolute z-10 hidden whitespace-nowrap rounded-[5px] bg-foreground px-2 py-1 font-mono text-xs text-background group-hover:block group-focus:block ${
+                                        className={`pointer-events-none absolute z-10 hidden whitespace-nowrap rounded-(--r-badge) bg-foreground px-2 py-1 font-mono text-xs text-background group-hover:block group-focus:block ${
                                             i < 2 ? "left-0" : i > 11 ? "right-0" : "left-1/2 -translate-x-1/2"
                                         }`}
                                         style={{ bottom: `calc(${(d.seconds / 60 / top) * 100}% + 6px)` }}
@@ -161,11 +178,8 @@ export function Stats({ data, onBack }: { data: Library; onBack?: () => void }) 
                         ))}
                     </div>
                 </div>
+                )}
             </section>
-
-            <p className="mt-4 font-mono text-xs text-faint">
-                {stats.reading} in progress · {stats.highlights} {stats.highlights === 1 ? "highlight" : "highlights"} saved
-            </p>
         </div>
     );
 }

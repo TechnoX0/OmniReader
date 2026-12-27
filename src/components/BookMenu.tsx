@@ -12,7 +12,8 @@ import { GhostButton, PrimaryButton } from "./ui";
 export const STATUSES: Status[] = ["reading", "planned", "completed", "onHold", "dropped"];
 
 const WIDTH = 184;
-const HEIGHT = 300;
+/** Room to leave for the menu; phones have taller rows */
+const height = () => (innerWidth < 768 ? 330 : 300);
 
 function EditForm({ book, seriesNames, onClose, onSaved }: { book: Book; seriesNames: string[]; onClose: () => void; onSaved: () => void }) {
     const [title, setTitle] = useState(book.title);
@@ -34,7 +35,7 @@ function EditForm({ book, seriesNames, onClose, onSaved }: { book: Book; seriesN
         }
     };
 
-    const field = "w-full rounded-lg border border-border bg-transparent px-3 py-2 text-[13px] outline-none focus:border-foreground/40";
+    const field = "h-(--h-control) w-full rounded-(--r-control) border border-hairline bg-card px-3 text-[13px] outline-none focus:border-edge";
     return (
         <form
             onSubmit={(e) => {
@@ -67,8 +68,7 @@ function EditForm({ book, seriesNames, onClose, onSaved }: { book: Book; seriesN
                 ))}
             </datalist>
             {error ? <p className="mt-3 text-[13px] text-destructive">{error}</p> : null}
-            <div className="mt-5 flex justify-end gap-2">
-                <GhostButton onClick={onClose}>Cancel</GhostButton>
+            <div className="mt-5 flex justify-end">
                 <PrimaryButton onClick={save}>Save</PrimaryButton>
             </div>
         </form>
@@ -119,7 +119,7 @@ export function BookMenu({
     const toggle = () => {
         if (open) return setAt(null);
         const r = trigger.current!.getBoundingClientRect();
-        const up = r.bottom + HEIGHT > innerHeight && r.top > HEIGHT;
+        const up = r.bottom + height() > innerHeight && r.top > height();
         setAt({ left: Math.max(8, Math.min(r.right - WIDTH, innerWidth - WIDTH - 8)), top: up ? r.top - 6 : r.bottom + 6, up });
     };
 
@@ -145,7 +145,7 @@ export function BookMenu({
                 aria-label={`Options for ${book.title}`}
                 aria-expanded={open}
                 onClick={toggle}
-                className={`press flex size-9 items-center justify-center rounded-lg ${className}`}
+                className={`press tap flex size-9 items-center justify-center rounded-(--r-control) ${className}`}
             >
                 <MoreHorizontal size={16} />
             </button>
@@ -154,7 +154,7 @@ export function BookMenu({
                     {at ? (
                         <motion.div
                             ref={menu}
-                            className="settle fixed z-50 rounded-[9px] border border-border bg-popover p-1 text-[13px] shadow-xl"
+                            className="settle fixed z-50 rounded-(--r-dialog) border border-border bg-popover p-1 text-[13px] shadow-xl"
                             style={{
                                 width: WIDTH,
                                 left: at.left,
@@ -170,12 +170,12 @@ export function BookMenu({
                                     key={s}
                                     type="button"
                                     onClick={(e) => choose(s, e)}
-                                    className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-left hover:bg-secondary ${
-                                        book.status === s ? "text-foreground" : "text-muted-foreground"
+                                    className={`flex w-full items-center justify-between rounded-(--r-control) border px-3 py-1.5 text-left max-md:min-h-11 ${
+                                        book.status === s ? "border-edge bg-tint font-semibold text-brand" : "border-transparent text-muted-foreground hover:bg-secondary"
                                     }`}
                                 >
                                     {STATUS_LABEL[s]}
-                                    {book.status === s ? <span className="size-1.5 rounded-full bg-primary" /> : null}
+                                    {book.status === s ? <span className="size-1.5 rounded-full bg-current" /> : null}
                                 </button>
                             ))}
                             <div className="my-1 border-t border-hairline" />
@@ -185,7 +185,7 @@ export function BookMenu({
                                     setAt(null);
                                     setEditing(true);
                                 }}
-                                className="w-full rounded-lg px-3 py-2 text-left text-muted-foreground hover:bg-secondary"
+                                className="w-full rounded-(--r-control) px-3 py-2 text-left text-muted-foreground hover:bg-secondary max-md:min-h-11"
                             >
                                 Edit details
                             </button>
@@ -195,7 +195,7 @@ export function BookMenu({
                                     setAt(null);
                                     setRemoving(true);
                                 }}
-                                className="w-full rounded-lg px-3 py-2 text-left text-destructive hover:bg-secondary"
+                                className="w-full rounded-(--r-control) px-3 py-2 text-left text-destructive hover:bg-secondary max-md:min-h-11"
                             >
                                 Remove from library
                             </button>
@@ -207,7 +207,7 @@ export function BookMenu({
             <Dialog open={editing} onClose={() => setEditing(false)} label="Edit details">
                 <EditForm book={book} seriesNames={seriesNames} onClose={() => setEditing(false)} onSaved={onChanged} />
             </Dialog>
-            <Dialog open={removing} onClose={() => setRemoving(false)} label="Remove book">
+            <Dialog open={removing} onClose={() => setRemoving(false)} label="Remove book" closeButton={false}>
                 <h2 className="text-lg font-bold">Remove this book?</h2>
                 <p className="mt-2 break-words text-[13px] leading-relaxed text-muted-foreground">
                     “{book.title}” leaves your library, along with its reading progress, bookmarks and highlights.
@@ -216,8 +216,8 @@ export function BookMenu({
                     <GhostButton onClick={() => setRemoving(false)} autoFocus>
                         Cancel
                     </GhostButton>
-                    <button type="button" onClick={remove} className="press rounded-lg bg-destructive px-4 py-2 text-[13px] font-medium text-background hover:opacity-90">
-                        Remove
+                    <button type="button" onClick={remove} className="press min-h-(--h-control) rounded-(--r-control) bg-destructive px-4 text-[13px] font-bold text-background hover:opacity-90">
+                        Remove book
                     </button>
                 </div>
             </Dialog>

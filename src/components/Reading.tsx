@@ -1,13 +1,13 @@
 import { useMemo } from "react";
 import { motion } from "motion/react";
-import { FileUp, Plus, Search, Settings as SettingsIcon } from "lucide-react";
+import { FileUp, Plus, Search } from "lucide-react";
 import type { Book, ComicPosition, EpubPosition } from "@/lib/api";
 import { rowMotion } from "@/lib/motion";
 import { timeFor } from "@/lib/pace";
 import { isUnread, seriesIn, seriesKey, upNext, volumeLabel } from "@/lib/series";
 import { Cover } from "./Cover";
 import { Odometer, useCascade, useNarrow } from "./motion";
-import { Badge, CARD, IconButton, PageTitle, PrimaryButton, ProgressBar, SectionHeader, Strip } from "./ui";
+import { Badge, CARD, GhostButton, IconButton, PageTitle, PrimaryButton, ProgressBar, SectionHeader, Strip } from "./ui";
 import { onAndroid } from "@/lib/update";
 
 export type Open = (book: Book, start?: unknown, from?: Element | null) => void;
@@ -148,7 +148,6 @@ export function Reading({
     onAdd,
     onSearch,
     onLibrary,
-    onSettings,
 }: {
     books: Book[];
     loaded: boolean;
@@ -156,7 +155,6 @@ export function Reading({
     onAdd: () => void;
     onSearch: () => void;
     onLibrary: () => void;
-    onSettings: () => void;
 }) {
     const cascade = useCascade();
     const narrow = useNarrow();
@@ -189,38 +187,36 @@ export function Reading({
         };
     }, [books]);
 
+    // Phones only: a wider window has the Library in its sidebar
     const seeAll = (
-        <button type="button" onClick={onLibrary} className="press uppercase hover:text-foreground">
-            {narrow ? "See all" : "See the whole library"}
+        <button type="button" onClick={onLibrary} className="press tap uppercase hover:text-foreground">
+            See all
         </button>
     );
+    const shelf = [...also, ...next];
 
     const open = (current ? 1 : 0) + also.length;
-    const left = current && !narrow ? timeLeft(current) : null;
-    const sub = !loaded || books.length === 0 ? null : `${open} ${open === 1 ? "book" : "books"} open${left ? ` · ${left} left in this one` : ""}`;
+    const sub = !loaded || books.length === 0 ? null : `${open} ${open === 1 ? "book" : "books"} open`;
 
     return (
         <div ref={cascade} className="mx-auto max-w-[1180px] px-4 py-4 md:px-9 md:py-7">
             <div className="mb-5 flex items-start justify-between gap-3">
                 <PageTitle title="Reading" sub={sub} />
                 {/* Wider windows have these across the top */}
-                {narrow ? (
+                {narrow && books.length ? (
                     <div className="flex items-center gap-0.5">
-                        <IconButton label="Search your books" onClick={onSearch} className="size-10">
+                        <IconButton label="Search your books" onClick={onSearch}>
                             <Search size={19} />
                         </IconButton>
-                        <IconButton label="Add books" onClick={onAdd} className="size-10">
+                        <IconButton label="Add books" onClick={onAdd}>
                             <Plus size={19} />
-                        </IconButton>
-                        <IconButton label="Settings" onClick={onSettings} className="size-10">
-                            <SettingsIcon size={19} />
                         </IconButton>
                     </div>
                 ) : null}
             </div>
 
             {!loaded ? null : books.length === 0 ? (
-                <div className="mt-10 rounded-[9px] border border-dashed border-border px-6 py-12 text-center">
+                <div className="mt-6 rounded-(--r-card) border border-dashed border-border px-6 py-12 text-center">
                     <FileUp size={28} className="mx-auto text-faint" />
                     <h2 className="mt-4 text-xl font-bold">Add your first book</h2>
                     <p className="mx-auto mt-2 max-w-sm text-[13px] leading-relaxed text-muted-foreground">
@@ -241,17 +237,23 @@ export function Reading({
                     ) : following ? (
                         <NowReading key={following.book.id} book={following.book} series={following.series} onOpen={onOpen} />
                     ) : (
-                        <p className={`${CARD} px-5 py-4 text-[13px] text-muted-foreground`}>
-                            Nothing open right now. Pick a book below and it will be waiting here next time.
-                        </p>
+                        <div className={`${CARD} flex flex-wrap items-center justify-between gap-3 px-5 py-4 text-[13px] text-muted-foreground`}>
+                            {shelf.length ? (
+                                <p>Nothing open right now. Pick a book below and it will be waiting here next time.</p>
+                            ) : (
+                                <>
+                                    <p>Nothing open right now. Pick your next book and it will be waiting here.</p>
+                                    <GhostButton onClick={onLibrary}>Open your library</GhostButton>
+                                </>
+                            )}
+                        </div>
                     )}
                     {narrow ? (
-                        <Shelf title="On the shelf" note={seeAll} books={[...also, ...next].slice(0, 12)} onOpen={onOpen} />
+                        <Shelf title="On the shelf" note={seeAll} books={shelf.slice(0, 12)} onOpen={onOpen} />
                     ) : (
                         <>
                             <Shelf title="Also reading" books={also} onOpen={onOpen} />
                             <Shelf title="Up next" books={next.slice(0, 14)} onOpen={onOpen} />
-                            <div className="eyebrow mt-7">{seeAll}</div>
                         </>
                     )}
                 </>

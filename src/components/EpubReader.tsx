@@ -23,6 +23,7 @@ import {
     type SearchHit,
 } from "@/lib/epubText";
 import { useBackButton } from "@/lib/back";
+import { removeLater, useHidden } from "@/lib/undo";
 import { chapterLabel, estimate, excerptOnScreen, PAD_Y, SPREAD_AT } from "@/lib/bookMeta";
 import { easeExit, fade, pressPoint, reducedMotion, revealTheme, rowMotion, springs } from "@/lib/motion";
 import { notePage, timeFor } from "@/lib/pace";
@@ -31,9 +32,9 @@ import { clearSystemSelectionMenu, useOwnSelectionMenu } from "@/lib/selectionMe
 import { onAndroid } from "@/lib/update";
 import { useVolumeKeys } from "@/lib/volume";
 import { volumeLabel } from "@/lib/series";
-import { Segmented, SwapIcon, useNarrow } from "./motion";
+import { GrabHandle, Segmented, SwapIcon, useNarrow, useSwipeDown } from "./motion";
 import { NextVolume } from "./NextVolume";
-import { Badge, CARD, IconButton, Strip } from "./ui";
+import { Badge, CARD, GhostButton, IconButton, PrimaryButton, Strip } from "./ui";
 
 interface Target {
     frac?: number;
@@ -96,7 +97,8 @@ img{break-inside:avoid}
 table{max-width:100%}
 pre{white-space:pre-wrap}
 h1,h2,h3,h4,h5,h6{line-height:1.25;break-after:avoid}
-h1,h2{text-align:start!important;border-left:3px solid ${t.fill};padding-left:.6em}
+h1,h2{text-align:start!important}
+h1::after,h2::after{content:"";display:block;width:32px;height:3px;background:${t.fill};margin-top:.4em}
 blockquote{margin-inline:0;border-left:2px solid ${t.fill};padding-left:1em}
 ::selection{background:${t.fill}55}
 ::highlight(omnireader-hl){background-color:${t.fill}47;color:inherit;text-decoration:underline;text-decoration-color:${t.link}99}
@@ -107,7 +109,7 @@ blockquote{margin-inline:0;border-left:2px solid ${t.fill};padding-left:1em}
 ::-webkit-scrollbar-thumb:hover{background:${t.muted}99;background-clip:content-box}
 ::-webkit-scrollbar-button{display:none}
 .omnireader-nav{display:${paged ? "none" : "flex"};justify-content:space-between;gap:12px;margin:48px 0 8px}
-.omnireader-nav button{font:inherit;font-size:.8em;color:${t.link}!important;background:none!important;border:1px solid ${t.muted}66;border-radius:8px;padding:.5em 1em;cursor:pointer}
+.omnireader-nav button{font:inherit;font-size:.8em;color:${t.link}!important;background:none!important;border:1px solid ${t.muted}66;border-radius:2px;padding:.5em 1em;min-height:44px;cursor:pointer}
 `;
 }
 
@@ -179,6 +181,7 @@ export function EpubReader({
     /** Phones: whether the controls are showing. Wider windows always show them. */
     const [chrome, setChrome] = useState(false);
     const [panel, setPanel] = useState<null | "toc" | "type" | "theme">(null);
+    const swipe = useSwipeDown(() => setPanel(null), narrow);
     const notesOpen = !narrow && (r.notes ?? false);
     /** The contents, beside the page on a wide window */
     const [contentsOpen, setContentsOpen] = useState(false);
@@ -199,9 +202,13 @@ export function EpubReader({
     /** Which way the next chapter arrives from: 1 forward, -1 back, 0 a jump */
     const arrive = useRef(0);
     const [tab, setTab] = useState<"contents" | "search" | "saved">("contents");
-    const [marks, setMarks] = useState<Bookmark[]>([]);
+    const [allMarks, setMarks] = useState<Bookmark[]>([]);
     const [note, setNote] = useState<string | null>(null);
-    const [highlights, setHighlights] = useState<Highlight[]>([]);
+    const [allHighlights, setHighlights] = useState<Highlight[]>([]);
+    // What has just been removed is left out, on the page and in the lists
+    const hidden = useHidden();
+    const marks = useMemo(() => allMarks.filter((m) => !hidden.has(m.id)), [allMarks, hidden]);
+    const highlights = useMemo(() => allHighlights.filter((h) => !hidden.has(h.id)), [allHighlights, hidden]);
     const [pick, setPick] = useState<Pick | null>(null);
     const [editing, setEditing] = useState<{ id: string; x: number; y: number } | null>(null);
     const [draft, setDraft] = useState("");
@@ -939,9 +946,8 @@ export function EpubReader({
         setEditing(null);
     };
 
-    const removeHighlight = async (id: string) => {
-        await api.removeHighlight(id).catch(() => {});
-        setHighlights((x) => x.filter((h) => h.id !== id));
+    const removeHighlight = (id: string) => {
+        removeLater(id, "Highlight", () => api.removeHighlight(id));
         setEditing(null);
     };
 
@@ -1001,12 +1007,17 @@ export function EpubReader({
     const sortedHighlights = [...highlights].sort((a, b) => a.spine - b.spine || a.start - b.start);
 
     /** Highlights, notes and bookmarks of this book, as cards */
-    const removeClass = "press flex size-7 shrink-0 items-center justify-center rounded-md text-faint hover:bg-secondary hover:text-foreground";
+    const removeClass = "press tap flex size-7 shrink-0 items-center justify-center rounded-(--r-control) text-faint hover:bg-secondary hover:text-foreground";
     const saved =
         marks.length === 0 && highlights.length === 0 ? (
-            <p className="px-1 py-3 text-[13px] leading-relaxed text-muted-foreground">
-                Nothing saved in this book yet. Use the bookmark button, or select some text to highlight it.
-            </p>
+            <div className="rounded-(--r-card) border border-dashed border-border px-4 py-6 text-center">
+                <p className="text-[13px] leading-relaxed text-muted-foreground">
+                    Nothing saved in this book yet. Bookmark this place, or select some text to highlight it.
+                </p>
+                <div className="mt-4 flex justify-center">
+                    <GhostButton onClick={addMark}>Bookmark this page</GhostButton>
+                </div>
+            </div>
         ) : (
             <ul className="relative flex flex-col gap-2.5">
                 <AnimatePresence mode="popLayout">
@@ -1017,7 +1028,7 @@ export function EpubReader({
                                     <X size={13} />
                                 </button>
                             </Strip>
-                            <button type="button" onClick={() => jumpHighlight(h)} className="w-full p-3 text-left hover:bg-secondary">
+                            <button type="button" onClick={() => jumpHighlight(h)} className="w-full p-3 text-left hover:bg-secondary focus-visible:-outline-offset-2">
                                 <span className="line-clamp-4 border-l-2 border-primary pl-3 font-serif text-sm leading-normal">{h.text}</span>
                                 {h.note ? <span className="mt-2 block pl-3.5 text-xs text-muted-foreground">{h.note}</span> : null}
                             </button>
@@ -1025,7 +1036,7 @@ export function EpubReader({
                     ))}
                     {marks.map((m, i) => (
                         <motion.li key={m.id} {...rowMotion(highlights.length + i)} className={`flex w-full items-center pr-1.5 ${CARD}`}>
-                            <button type="button" onClick={() => jumpMark(m)} className="flex min-w-0 flex-1 items-center gap-2 p-3 text-left text-[13px] hover:bg-secondary">
+                            <button type="button" onClick={() => jumpMark(m)} className="flex min-w-0 flex-1 items-center gap-2 p-3 text-left text-[13px] hover:bg-secondary focus-visible:-outline-offset-2">
                                 <BookmarkIcon size={13} className="shrink-0 text-faint" />
                                 <span className="truncate font-semibold">{m.label}</span>
                             </button>
@@ -1033,10 +1044,7 @@ export function EpubReader({
                                 type="button"
                                 aria-label="Remove bookmark"
                                 className={removeClass}
-                                onClick={async () => {
-                                    await api.removeBookmark(m.id);
-                                    setMarks((x) => x.filter((y) => y.id !== m.id));
-                                }}
+                                onClick={() => removeLater(m.id, "Bookmark", () => api.removeBookmark(m.id))}
                             >
                                 <X size={13} />
                             </button>
@@ -1049,6 +1057,9 @@ export function EpubReader({
     /** The contents, with a rail marking the chapter you're in */
     const contents = (
         <div className="ml-3.5">
+            {info && !info.toc.length ? (
+                <p className="pr-3 text-[13px] leading-relaxed text-muted-foreground">This book has no table of contents. Use search to find your place.</p>
+            ) : null}
             {info?.toc.map((t, i) => (
                 <button
                     key={i}
@@ -1190,7 +1201,7 @@ export function EpubReader({
                                 <p className="max-w-sm text-[13px]" style={muted}>
                                     {error}
                                 </p>
-                                <button type="button" onClick={close} className="press rounded-lg border px-4 py-2 text-[13px]" style={{ borderColor: `${theme.muted}66` }}>
+                                <button type="button" onClick={close} className="press min-h-(--h-control) rounded-(--r-control) border px-4 text-[13px]" style={{ borderColor: `${theme.muted}66` }}>
                                     Back to the shelf
                                 </button>
                             </div>
@@ -1207,7 +1218,11 @@ export function EpubReader({
                                 className="absolute inset-0 size-full border-0"
                                 style={{ background: theme.bg, visibility: "hidden" }}
                             />
-                        ) : null}
+                        ) : (
+                            <p role="status" className="eyebrow flex h-full items-center justify-center">
+                                Opening…
+                            </p>
+                        )}
                         {paged && spread && !error ? (
                             <div aria-hidden className="pointer-events-none absolute inset-y-5 left-1/2 w-px" style={{ background: `${theme.muted}33` }} />
                         ) : null}
@@ -1216,7 +1231,7 @@ export function EpubReader({
                                 <motion.div
                                     key="pick"
                                     {...popup}
-                                    className="absolute z-10 flex gap-1 rounded-xl p-1 shadow-lg"
+                                    className="absolute z-10 flex gap-1 rounded-(--r-dialog) p-1 shadow-lg max-md:[&>button]:min-h-11"
                                     style={{
                                         left: Math.max(8, Math.min(pick.x - (onAndroid() ? 112 : 80), (hostRef.current?.clientWidth ?? 600) - (onAndroid() ? 240 : 176))),
                                         top: Math.max(4, pick.y),
@@ -1224,15 +1239,15 @@ export function EpubReader({
                                         color: theme.bg,
                                     }}
                                 >
-                                    <button type="button" onClick={() => addHighlight(pick, false)} className="press flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[13px]">
+                                    <button type="button" onClick={() => addHighlight(pick, false)} className="press flex items-center gap-1.5 rounded-(--r-control) px-3 py-1.5 text-[13px]">
                                         <Highlighter size={14} />
                                         Highlight
                                     </button>
-                                    <button type="button" onClick={() => addHighlight(pick, true)} className="press rounded-lg px-3 py-1.5 text-[13px]">
+                                    <button type="button" onClick={() => addHighlight(pick, true)} className="press rounded-(--r-control) px-3 py-1.5 text-[13px]">
                                         Note
                                     </button>
                                     {onAndroid() ? (
-                                        <button type="button" onClick={() => copyPick(pick)} className="press rounded-lg px-3 py-1.5 text-[13px]">
+                                        <button type="button" onClick={() => copyPick(pick)} className="press rounded-(--r-control) px-3 py-1.5 text-[13px]">
                                             Copy
                                         </button>
                                     ) : null}
@@ -1242,7 +1257,7 @@ export function EpubReader({
                                 <motion.div
                                     key="edit"
                                     {...popup}
-                                    className="absolute z-10 w-64 rounded-xl p-3 shadow-lg"
+                                    className="absolute z-10 w-64 rounded-(--r-dialog) p-3 shadow-lg"
                                     style={{
                                         left: Math.max(8, Math.min(editing.x - 128, (hostRef.current?.clientWidth ?? 600) - 264)),
                                         top: Math.max(4, Math.min(editing.y, (hostRef.current?.clientHeight ?? 500) - 170)),
@@ -1250,33 +1265,32 @@ export function EpubReader({
                                         border: `1px solid ${theme.muted}44`,
                                     }}
                                 >
+                                    <div className="mb-2 flex items-center justify-between">
+                                        <span className="eyebrow">Note</span>
+                                        <IconButton neutral label="Close" onClick={() => setEditing(null)} className="tap -mr-1 size-7">
+                                            <X size={14} />
+                                        </IconButton>
+                                    </div>
                                     <textarea
                                         value={draft}
                                         onChange={(e) => setDraft(e.target.value)}
                                         rows={3}
                                         placeholder="Add a note"
                                         aria-label="Note for this highlight"
-                                        className="w-full resize-none rounded-lg bg-transparent p-2 text-[13px] outline-none"
+                                        className="w-full resize-none rounded-(--r-control) bg-transparent p-2 text-[13px]"
                                         style={{ border: `1px solid ${theme.muted}55`, color: theme.fg }}
                                     />
                                     <div className="mt-2 flex items-center justify-between text-[13px]">
-                                        <button type="button" onClick={() => removeHighlight(editing.id)} className="press" style={muted}>
-                                            Remove
+                                        <button type="button" onClick={() => removeHighlight(editing.id)} className="press min-h-(--h-control)" style={muted}>
+                                            Remove highlight
                                         </button>
-                                        <div className="flex gap-3">
-                                            <button type="button" onClick={() => setEditing(null)} className="press" style={muted}>
-                                                Close
-                                            </button>
-                                            <button type="button" onClick={saveNote} className="press" style={{ color: theme.link }}>
-                                                Save
-                                            </button>
-                                        </div>
+                                        <PrimaryButton onClick={saveNote}>Save</PrimaryButton>
                                     </div>
                                 </motion.div>
                             ) : null}
                             {note ? (
                                 <motion.div key="toast" {...popup} role="status" className="pointer-events-none absolute inset-x-0 bottom-4 flex justify-center">
-                                    <span className="rounded-full px-4 py-2 text-[13px]" style={{ background: theme.fg, color: theme.bg }}>
+                                    <span className="rounded-(--r-control) px-4 py-2 font-mono text-xs" style={{ background: theme.fg, color: theme.bg }}>
                                         {note}
                                     </span>
                                 </motion.div>
@@ -1365,7 +1379,7 @@ export function EpubReader({
                 {narrow && chrome && !panel ? (
                     <motion.section
                         aria-label="Reading controls"
-                        className="absolute inset-x-0 bottom-0 z-10 rounded-t-[18px] border-t border-border px-5 pt-5 shadow-[0_-10px_30px_rgba(0,0,0,0.25)]"
+                        className="absolute inset-x-0 bottom-0 z-10 rounded-t-(--r-dialog) border-t border-border px-5 pt-5 shadow-[0_-10px_30px_rgba(0,0,0,0.25)]"
                         style={{ background: theme.card, paddingBottom: "max(1rem, env(safe-area-inset-bottom))" }}
                         {...sheet}
                     >
@@ -1439,10 +1453,10 @@ export function EpubReader({
                                                 placeholder="Search this book"
                                                 aria-label="Search this book"
                                                 autoFocus
-                                                className="min-w-0 flex-1 rounded-lg bg-transparent px-3 py-2 text-[13px] outline-none"
+                                                className="h-(--h-control) min-w-0 flex-1 rounded-(--r-control) bg-transparent px-3 text-[13px]"
                                                 style={{ border: `1px solid ${theme.muted}55`, color: theme.fg }}
                                             />
-                                            <button type="submit" className="press rounded-lg px-3 text-[13px]" style={{ border: `1px solid ${theme.muted}55` }}>
+                                            <button type="submit" className="press h-(--h-control) rounded-(--r-control) px-3 text-[13px]" style={{ border: `1px solid ${theme.muted}55` }}>
                                                 Search
                                             </button>
                                         </form>
@@ -1453,7 +1467,7 @@ export function EpubReader({
                                         ) : searched !== null ? (
                                             <p className="px-4 pb-2 text-xs" style={muted}>
                                                 {hits.length === 0
-                                                    ? `Nothing found for “${searched}”.`
+                                                    ? `Nothing found for “${searched}”. Try another word.`
                                                     : `${hits.length}${hits.length >= 300 ? "+" : ""} ${hits.length === 1 ? "result" : "results"} for “${searched}”`}
                                             </p>
                                         ) : null}
@@ -1464,7 +1478,7 @@ export function EpubReader({
                                                 </span>
                                                 <span className="line-clamp-2">
                                                     {h.before}
-                                                    <mark className="rounded-sm px-0.5" style={{ background: `${theme.link}55`, color: "inherit" }}>
+                                                    <mark className="rounded-(--r-badge) px-0.5" style={{ background: `${theme.link}55`, color: "inherit" }}>
                                                         {h.match}
                                                     </mark>
                                                     {h.after}
@@ -1487,12 +1501,20 @@ export function EpubReader({
                     <div key="type" className="absolute inset-0 z-20 flex items-end justify-center md:items-start md:justify-end">
                         <button type="button" aria-label="Close panel" className="absolute inset-0" onClick={() => setPanel(null)} />
                         <motion.div
-                            className="relative w-full rounded-t-[18px] border border-border p-5 shadow-2xl md:mr-3 md:mt-14 md:w-80 md:rounded-[10px]"
+                            {...swipe}
+                            className="relative w-full rounded-t-(--r-dialog) border border-border p-5 shadow-2xl max-md:touch-none md:mr-3 md:mt-14 md:w-80 md:rounded-(--r-dialog)"
                             style={{ background: theme.card, transformOrigin: "top right", paddingBottom: "max(1.25rem, env(safe-area-inset-bottom))" }}
                             role="dialog"
                             aria-label={panel === "theme" ? "Theme" : "Text settings"}
                             {...sheet}
                         >
+                            <GrabHandle />
+                            <div className="-mt-1 mb-2 flex items-center justify-between">
+                                <h2 className="text-lg font-bold">{panel === "theme" ? "Theme" : "Text settings"}</h2>
+                                <IconButton neutral label="Close" onClick={() => setPanel(null)} className="tap -mr-2 size-9">
+                                    <X size={16} />
+                                </IconButton>
+                            </div>
                             <div className="settle">
                                 <TypeSettings r={r} themeOnly={panel === "theme"} />
                             </div>
@@ -1517,7 +1539,8 @@ function TypeSettings({ r, themeOnly }: { r: Settings["reader"]; themeOnly: bool
     const set = (patch: Partial<Settings["reader"]>) => updateSettings({ reader: patch });
     const appDark = useAppDark();
     const { accent: preset } = useSettings();
-    const accent = readerTheme(resolveReaderTheme(r.theme, appDark), preset).fill;
+    /** How far along a slider is, for the part it colours in */
+    const fill = (value: number, min: number, max: number) => ({ "--fill": `${((value - min) / (max - min)) * 100}%` }) as React.CSSProperties;
     const choices: ReaderThemeChoice[] = ["auto", "light", "sepia", "dark", "black"];
     const themes = (
         <Row label="Theme">
@@ -1532,7 +1555,7 @@ function TypeSettings({ r, themeOnly }: { r: Settings["reader"]; themeOnly: bool
                             onClick={(e) => revealTheme(() => set({ theme: id }), pressPoint(e))}
                             aria-label={label}
                             aria-pressed={r.theme === id}
-                            className="press flex h-12 flex-1 items-center justify-center rounded-lg text-xs"
+                            className="press flex h-12 flex-1 items-center justify-center rounded-(--r-control) text-xs"
                             style={{ background: t.bg, color: t.fg, border: `2px solid ${r.theme === id ? t.link : "#7f7f7f55"}` }}
                         >
                             {id === "auto" ? "Auto" : "Aa"}
@@ -1571,7 +1594,7 @@ function TypeSettings({ r, themeOnly }: { r: Settings["reader"]; themeOnly: bool
                         type="button"
                         aria-label="Smaller text"
                         onClick={() => set({ fontSize: Math.max(12, r.fontSize - 1) })}
-                        className="press flex size-9 items-center justify-center rounded-lg"
+                        className="press flex size-(--h-control) shrink-0 items-center justify-center rounded-(--r-control)"
                         style={{ background: "#7f7f7f22" }}
                     >
                         <Minus size={16} />
@@ -1583,14 +1606,14 @@ function TypeSettings({ r, themeOnly }: { r: Settings["reader"]; themeOnly: bool
                         value={r.fontSize}
                         onChange={(e) => set({ fontSize: Number(e.target.value) })}
                         aria-label="Text size"
-                        className="flex-1"
-                        style={{ accentColor: accent }}
+                        className="scrub min-w-0 flex-1"
+                        style={fill(r.fontSize, 12, 32)}
                     />
                     <button
                         type="button"
                         aria-label="Larger text"
                         onClick={() => set({ fontSize: Math.min(32, r.fontSize + 1) })}
-                        className="press flex size-9 items-center justify-center rounded-lg"
+                        className="press flex size-(--h-control) shrink-0 items-center justify-center rounded-(--r-control)"
                         style={{ background: "#7f7f7f22" }}
                     >
                         <Plus size={16} />
@@ -1606,8 +1629,8 @@ function TypeSettings({ r, themeOnly }: { r: Settings["reader"]; themeOnly: bool
                     value={r.lineHeight}
                     onChange={(e) => set({ lineHeight: Number(e.target.value) })}
                     aria-label="Line spacing"
-                    className="w-full"
-                    style={{ accentColor: accent }}
+                    className="scrub block w-full"
+                    style={fill(r.lineHeight, 1.2, 2.4)}
                 />
             </Row>
             <Row label={`Margins · ${r.margin}`}>
@@ -1619,8 +1642,8 @@ function TypeSettings({ r, themeOnly }: { r: Settings["reader"]; themeOnly: bool
                     value={r.margin}
                     onChange={(e) => set({ margin: Number(e.target.value) })}
                     aria-label="Margins"
-                    className="w-full"
-                    style={{ accentColor: accent }}
+                    className="scrub block w-full"
+                    style={fill(r.margin, 8, 96)}
                 />
             </Row>
             {themes}

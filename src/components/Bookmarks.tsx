@@ -7,10 +7,11 @@ import { api, errorMessage, type Book, type Bookmark, type EpubInfo, type EpubPo
 import { chapterLabel } from "@/lib/bookMeta";
 import { rowMotion } from "@/lib/motion";
 import { notesMarkdown, type NoteGroup } from "@/lib/notesMarkdown";
-import { Dialog, Segmented, useCascade } from "./motion";
+import { removeLater, useHidden } from "@/lib/undo";
+import { Dialog, useCascade } from "./motion";
 import { Outline } from "./Outline";
 import type { Open } from "./Reading";
-import { Badge, CARD, GhostButton, PageTitle, PrimaryButton, SectionHeader, Strip } from "./ui";
+import { Badge, CARD, Chips, EmptyState, GhostButton, Ground, PageTitle, PrimaryButton, SectionHeader, Strip } from "./ui";
 
 type Show = "all" | "highlights" | "noted" | "bookmarks";
 
@@ -35,7 +36,7 @@ function Found({ text, query }: { text: string; query: string }) {
 }
 
 /** The Markdown to be taken away: copied, or saved as a file */
-function Export({ markdown, summary, onClose }: { markdown: string; summary: string; onClose: () => void }) {
+function Export({ markdown, summary }: { markdown: string; summary: string }) {
     const [status, setStatus] = useState<string | null>(null);
 
     const copy = async () => {
@@ -63,7 +64,7 @@ function Export({ markdown, summary, onClose }: { markdown: string; summary: str
             <p className="mt-1 font-mono text-xs text-faint">{summary}</p>
             <pre
                 tabIndex={0}
-                className="mt-3 max-h-[45vh] select-text overflow-auto whitespace-pre-wrap break-words rounded-[7px] border border-hairline bg-panel p-3 font-mono text-xs leading-relaxed"
+                className="mt-3 max-h-[45vh] select-text overflow-auto whitespace-pre-wrap break-words rounded-(--r-control) border border-hairline bg-panel p-3 font-mono text-xs leading-relaxed"
             >
                 {markdown}
             </pre>
@@ -73,7 +74,6 @@ function Export({ markdown, summary, onClose }: { markdown: string; summary: str
                 </p>
             ) : null}
             <div className="mt-4 flex flex-wrap justify-end gap-2">
-                <GhostButton onClick={onClose}>Close</GhostButton>
                 <GhostButton onClick={save}>Save file</GhostButton>
                 <PrimaryButton onClick={copy}>Copy text</PrimaryButton>
             </div>
@@ -84,17 +84,24 @@ function Export({ markdown, summary, onClose }: { markdown: string; summary: str
 /** Every highlight, note and bookmark, grouped by book, with a search and filters over them */
 export function Bookmarks({
     books,
-    bookmarks,
-    highlights,
+    bookmarks: allBookmarks,
+    highlights: allHighlights,
+    loaded,
     onOpen,
     onChanged,
+    onLibrary,
 }: {
     books: Book[];
     bookmarks: Bookmark[];
     highlights: Highlight[];
+    loaded: boolean;
     onOpen: Open;
     onChanged: () => void;
+    onLibrary: () => void;
 }) {
+    const hidden = useHidden();
+    const bookmarks = allBookmarks.filter((m) => !hidden.has(m.id));
+    const highlights = allHighlights.filter((h) => !hidden.has(h.id));
     const cascade = useCascade();
     const [query, setQuery] = useState("");
     const [show, setShow] = useState<Show>("all");
@@ -141,24 +148,30 @@ export function Bookmarks({
     const total = bookmarks.length + highlights.length;
     const filtering = q !== "" || show !== "all" || chosen !== "all";
 
-    const remove = async (what: () => Promise<void>) => {
-        await what();
-        onChanged();
+    const remove = (id: string, what: "Highlight" | "Bookmark") =>
+        removeLater(id, what, async () => {
+            await (what === "Highlight" ? api.removeHighlight(id) : api.removeBookmark(id));
+            onChanged();
+        });
+    const removeClass = "press tap -my-1 -mr-1.5 flex size-7 shrink-0 items-center justify-center rounded-(--r-control) text-faint hover:bg-secondary hover:text-foreground";
+    const clear = () => {
+        setQuery("");
+        setShow("all");
+        setOnly("all");
     };
-    const removeClass = "press -my-1 -mr-1.5 flex size-7 shrink-0 items-center justify-center rounded-md text-faint hover:bg-secondary hover:text-foreground";
 
     return (
         <div className="flex min-h-full">
-            <div className="min-w-0 flex-1">
-                <div ref={cascade} className="mx-auto max-w-3xl px-4 py-4 md:px-9 md:py-7">
+            <div className="flex min-w-0 flex-1 flex-col">
+                <div ref={cascade} className="mx-auto w-full max-w-3xl px-4 py-4 md:px-9 md:py-7">
                     <div className="flex flex-wrap items-start justify-between gap-3">
-                        <PageTitle title="Notes" sub={`${count(highlights.length, "highlight")} · ${count(bookmarks.length, "bookmark")}`} />
+                        <PageTitle title="Notes" sub={total ? `${count(highlights.length, "highlight")} · ${count(bookmarks.length, "bookmark")}` : null} />
                         {total ? <GhostButton onClick={() => setExporting(true)} disabled={!groups.length}>Export Markdown</GhostButton> : null}
                     </div>
 
                     {total ? (
                         <div className="mt-5 flex flex-wrap items-center gap-2">
-                            <label className="flex h-9 min-w-[200px] flex-1 items-center gap-2 rounded-[7px] border border-hairline bg-card px-3 text-[13px] focus-within:border-edge">
+                            <label className="flex h-(--h-control) min-w-[200px] flex-1 items-center gap-2 rounded-(--r-control) border border-hairline bg-card px-3 text-[13px] focus-within:border-edge">
                                 <Search size={14} className="text-faint" />
                                 <input
                                     value={query}
@@ -168,9 +181,8 @@ export function Bookmarks({
                                     className="w-full bg-transparent outline-none placeholder:text-faint"
                                 />
                             </label>
-                            <Segmented
+                            <Chips
                                 label="Show"
-                                className="max-md:w-full"
                                 value={show}
                                 onChange={setShow}
                                 options={[
@@ -184,7 +196,7 @@ export function Bookmarks({
                                 value={chosen}
                                 onChange={(e) => setOnly(e.target.value)}
                                 aria-label="Filter by book"
-                                className="h-9 max-w-full rounded-[7px] border border-hairline bg-card px-2.5 text-[13px]"
+                                className="h-(--h-control) max-w-full rounded-(--r-control) border border-hairline bg-card px-2.5 text-[13px]"
                             >
                                 <option value="all">All books</option>
                                 {saved.map((b) => (
@@ -196,18 +208,21 @@ export function Bookmarks({
                         </div>
                     ) : null}
 
-                    {total === 0 ? (
-                        <div className="mt-8 rounded-[9px] border border-dashed border-border px-6 py-12 text-center">
-                            <h2 className="text-xl font-bold">Nothing saved yet</h2>
-                            <p className="mx-auto mt-2 max-w-sm text-[13px] leading-relaxed text-muted-foreground">
-                                While reading, use the bookmark button to save your place, or select text in a book to highlight it. They will
-                                show up here.
-                            </p>
-                        </div>
+                    {!loaded ? null : total === 0 ? (
+                        <EmptyState
+                            title="Nothing saved yet"
+                            className="mt-6"
+                            action={<GhostButton onClick={onLibrary}>Pick a book to read</GhostButton>}
+                        >
+                            While reading, use the bookmark button to save your place, or select text in a book to highlight it. They will show
+                            up here.
+                        </EmptyState>
                     ) : groups.length === 0 ? (
-                        <p className="mt-6 rounded-[9px] border border-dashed border-border px-6 py-9 text-center text-[13px] text-muted-foreground">
-                            Nothing matches that. Clear the search or set the filters back to All.
-                        </p>
+                        <EmptyState
+                            title="Nothing matches that"
+                            className="mt-6"
+                            action={<GhostButton onClick={clear}>Clear search and filters</GhostButton>}
+                        />
                     ) : null}
                     {filtering && groups.length ? (
                         <p role="status" className="mt-3 font-mono text-xs text-faint">
@@ -226,7 +241,7 @@ export function Bookmarks({
                                                 <Strip label={chapter(h)}>
                                                     <span className="flex shrink-0 items-center gap-2">
                                                         <Badge accent={!!h.note}>{h.note ? "Note" : "Highlight"}</Badge>
-                                                        <button type="button" aria-label="Remove highlight" onClick={() => remove(() => api.removeHighlight(h.id))} className={removeClass}>
+                                                        <button type="button" aria-label="Remove highlight" onClick={() => remove(h.id, "Highlight")} className={removeClass}>
                                                             <X size={14} />
                                                         </button>
                                                     </span>
@@ -236,7 +251,7 @@ export function Bookmarks({
                                                     onClick={() =>
                                                         onOpen(book, { spine: h.spine, frac: 0, range: { start: h.start, end: h.end } } satisfies EpubPosition)
                                                     }
-                                                    className="w-full p-3.5 text-left hover:bg-secondary"
+                                                    className="w-full p-3.5 text-left hover:bg-secondary focus-visible:-outline-offset-2"
                                                 >
                                                     <span className="line-clamp-4 border-l-2 border-primary pl-3.5 font-serif text-base leading-normal">
                                                         <Found text={h.text} query={q} />
@@ -254,7 +269,7 @@ export function Bookmarks({
                                                 <button
                                                     type="button"
                                                     onClick={() => onOpen(book, m.position)}
-                                                    className="flex min-w-0 flex-1 items-center gap-2.5 p-3.5 text-left hover:bg-secondary"
+                                                    className="flex min-w-0 flex-1 items-center gap-2.5 p-3.5 text-left hover:bg-secondary focus-visible:-outline-offset-2"
                                                 >
                                                     <BookmarkIcon size={15} className="shrink-0 text-faint" />
                                                     <span className="min-w-0 flex-1 truncate text-sm">
@@ -262,7 +277,7 @@ export function Bookmarks({
                                                     </span>
                                                     <span className="shrink-0 font-mono text-xs text-faint">{new Date(m.created * 1000).toLocaleDateString()}</span>
                                                 </button>
-                                                <button type="button" aria-label="Remove bookmark" onClick={() => remove(() => api.removeBookmark(m.id))} className={`${removeClass} ml-2`}>
+                                                <button type="button" aria-label="Remove bookmark" onClick={() => remove(m.id, "Bookmark")} className={`${removeClass} ml-2`}>
                                                     <X size={14} />
                                                 </button>
                                             </motion.li>
@@ -273,6 +288,7 @@ export function Bookmarks({
                         ))}
                     </div>
                 </div>
+                <Ground />
             </div>
             {groups.length ? <Outline parts={groups.map((g) => ({ id: g.book.id, label: g.book.title }))} /> : null}
 
@@ -280,7 +296,6 @@ export function Bookmarks({
                 <Export
                     markdown={notesMarkdown(groups, chapter)}
                     summary={`${filtering ? "Only what the filters show: " : "Everything: "}${tally(groups)}`}
-                    onClose={() => setExporting(false)}
                 />
             </Dialog>
         </div>

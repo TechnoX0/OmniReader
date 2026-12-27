@@ -1,24 +1,27 @@
 import { useCallback, useEffect, useState } from "react";
 import { AnimatePresence, MotionConfig, motion, type Variants } from "motion/react";
-import { BarChart3, BookOpen, FileUp, Highlighter, Library as LibraryIcon, Plus, Search, Settings as SettingsIcon } from "lucide-react";
+import { BarChart3, BookOpen, FileUp, Highlighter, Library as LibraryIcon, MoreHorizontal, Plus, Search, Settings as SettingsIcon } from "lucide-react";
 import { api, type Book, type Library as LibraryData } from "@/lib/api";
 import { useBackButton } from "@/lib/back";
 import { easeExit, easeMove, fade, springs } from "@/lib/motion";
 import { volumeAfter } from "@/lib/series";
 import { currentVersion } from "@/lib/update";
+import { useHidden } from "@/lib/undo";
 import { useImport } from "@/lib/useImport";
 import { Bookmarks } from "./components/Bookmarks";
 import { ComicReader } from "./components/ComicReader";
 import { EpubReader } from "./components/EpubReader";
 import { Library } from "./components/Library";
+import { More } from "./components/More";
 import { SlideIndicator, useNarrow, useSlideIndicator } from "./components/motion";
 import { Reading } from "./components/Reading";
 import { Settings } from "./components/Settings";
 import { Stats } from "./components/Stats";
-import { GhostButton, IconButton } from "./components/ui";
+import { GhostButton, Ground, IconButton } from "./components/ui";
+import { UndoToast } from "./components/UndoToast";
 import { UpdateRunner } from "./components/UpdateRunner";
 
-type Tab = "reading" | "library" | "notes" | "stats" | "settings";
+type Tab = "reading" | "library" | "notes" | "stats" | "settings" | "more";
 
 const TABS: { id: Tab; label: string; icon: typeof BookOpen }[] = [
     { id: "reading", label: "Reading", icon: BookOpen },
@@ -27,8 +30,8 @@ const TABS: { id: Tab; label: string; icon: typeof BookOpen }[] = [
     { id: "stats", label: "Stats", icon: BarChart3 },
     { id: "settings", label: "Settings", icon: SettingsIcon },
 ];
-/** On a phone, Stats lives in Settings and Settings behind the gear on the home screen */
-const PHONE_TABS = TABS.slice(0, 3);
+/** A phone's bar has room for four: Stats and Settings are under More */
+const PHONE_TABS = [...TABS.slice(0, 3), { id: "more" as const, label: "More", icon: MoreHorizontal }];
 
 // ---- how one page gives way to another (OmniApp's page moves) ---------------------------------
 /** push: down the side rail, the new page slides in over the old. push-back: the other way. swap: it rises. */
@@ -142,6 +145,9 @@ export default function App() {
     }, [refresh]);
 
     const imports = useImport(refresh);
+    const hidden = useHidden();
+    // More is a phone's page; a wider window shows where it mostly leads
+    const page: Tab = tab === "more" && !narrow ? "settings" : tab;
 
     const openBook = (book: Book, start: unknown = null, from?: Element | null) => {
         setCloseTo(null);
@@ -172,17 +178,20 @@ export default function App() {
         setTab(next);
     };
 
-    // Android: Back returns to the home screen (from Stats, which is inside Settings on a phone, to Settings first)
-    useBackButton(tab !== "reading", () => go(tab === "stats" && narrow ? "settings" : "reading"));
+    // Android: Back returns to the home screen (from a page under More, to More first)
+    const underMore = narrow && (page === "stats" || page === "settings");
+    useBackButton(page !== "reading", () => go(underMore ? "more" : "reading"));
 
-    const rail = useSlideIndicator<HTMLElement>(tab);
-    const bar = useSlideIndicator<HTMLElement>(tab);
+    const rail = useSlideIndicator<HTMLElement>(page);
+    const bar = useSlideIndicator<HTMLElement>(page);
 
     const counts: Partial<Record<Tab, number>> = {
         reading: data.books.filter((b) => b.lastRead && b.status === "reading").length,
         library: data.books.length,
-        notes: data.bookmarks.length + data.highlights.length,
+        notes: [...data.bookmarks, ...data.highlights].filter((n) => !hidden.has(n.id)).length,
     };
+    // An empty library is started from the page itself, so the header doesn't offer it too
+    const empty = loaded && data.books.length === 0 && (page === "reading" || page === "library");
 
     // A narrower window keeps the icons and drops the words
     const sideItem = ({ id, label, icon: Icon }: (typeof TABS)[number]) => (
@@ -192,10 +201,10 @@ export default function App() {
             aria-label={label}
             title={label}
             onClick={() => go(id)}
-            aria-current={tab === id ? "page" : undefined}
-            data-active={tab === id}
-            className={`press relative flex min-h-9 w-full items-center justify-center gap-2.5 rounded-[7px] px-2.5 text-[13.5px] lg:justify-start ${
-                tab === id ? "font-semibold text-brand" : "text-muted-foreground hover:text-foreground"
+            aria-current={page === id ? "page" : undefined}
+            data-active={page === id}
+            className={`press relative flex min-h-(--h-control) w-full items-center justify-center gap-2.5 rounded-(--r-control) px-2.5 text-[13.5px] lg:justify-start ${
+                page === id ? "font-semibold text-brand" : "text-muted-foreground hover:text-foreground"
             }`}
         >
             <Icon size={17} strokeWidth={1.6} className="shrink-0" />
@@ -206,6 +215,46 @@ export default function App() {
 
     const next = reader ? volumeAfter(reader.book, data.books) : undefined;
     const onNext = next ? () => openNext(next) : undefined;
+
+    const content =
+        page === "reading" ? (
+            <Reading
+                books={data.books}
+                loaded={loaded}
+                onOpen={openBook}
+                onAdd={imports.pick}
+                onSearch={() => go("library", true)}
+                onLibrary={() => go("library")}
+            />
+        ) : page === "library" ? (
+            <Library
+                books={data.books}
+                loaded={loaded}
+                home={again}
+                busy={imports.busy}
+                focusSearch={searchAsked}
+                onAdd={imports.pick}
+                onOpen={openBook}
+                onChanged={refresh}
+                onPlace={setPlace}
+            />
+        ) : page === "notes" ? (
+            <Bookmarks
+                books={data.books}
+                bookmarks={data.bookmarks}
+                highlights={data.highlights}
+                loaded={loaded}
+                onOpen={openBook}
+                onChanged={refresh}
+                onLibrary={() => go("library")}
+            />
+        ) : page === "stats" ? (
+            <Stats data={data} onBack={narrow ? () => go("more") : undefined} onLibrary={() => go("library")} />
+        ) : page === "settings" ? (
+            <Settings onChanged={refresh} onBack={narrow ? () => go("more") : undefined} />
+        ) : (
+            <More onStats={() => go("stats")} onSettings={() => go("settings")} />
+        );
 
     return (
         <MotionConfig reducedMotion="user">
@@ -220,7 +269,7 @@ export default function App() {
                     aria-label="Main"
                     className="relative hidden w-[60px] shrink-0 flex-col gap-0.5 border-r border-hairline bg-panel px-2 py-2.5 md:flex lg:w-[204px]"
                 >
-                    <SlideIndicator box={rail.box} animate={rail.animate} className="rounded-[7px] border border-edge bg-tint" />
+                    <SlideIndicator box={rail.box} animate={rail.animate} className="rounded-(--r-control) border border-edge bg-tint" />
                     <div className="mb-2 hidden items-baseline justify-between border-b border-hairline px-2 pb-3 pt-1 lg:flex">
                         <span className="text-[15px] font-bold">OmniReader</span>
                         <span className="font-mono text-xs text-faint">{version}</span>
@@ -231,31 +280,33 @@ export default function App() {
                 </nav>
 
                 <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-                    <header className="hidden h-[46px] shrink-0 items-center gap-2 border-b border-hairline pl-4 pr-3 md:flex">
+                    <header className="hidden h-[48px] shrink-0 items-center gap-2 border-b border-hairline pl-4 pr-3 md:flex">
                         <div className="mr-auto min-w-0 truncate font-mono text-xs text-faint">
-                            {tab === "library" && place ? (
+                            {page === "library" && place ? (
                                 <>
                                     Library / <span className="text-foreground">{place}</span>
                                 </>
                             ) : (
-                                <span className="text-foreground">{TABS.find((t) => t.id === tab)!.label}</span>
+                                <span className="text-foreground">{TABS.find((t) => t.id === page)?.label}</span>
                             )}
                         </div>
-                        {tab === "library" ? null : (
-                            <IconButton label="Search your books" onClick={() => go("library", true)} className="size-8">
+                        {page === "library" || empty ? null : (
+                            <IconButton label="Search your books" onClick={() => go("library", true)}>
                                 <Search size={16} />
                             </IconButton>
                         )}
-                        <GhostButton onClick={imports.pick} disabled={imports.busy}>
-                            <Plus size={15} />
-                            {imports.busy ? "Adding…" : "Add books"}
-                        </GhostButton>
+                        {empty ? null : (
+                            <GhostButton onClick={imports.pick} disabled={imports.busy}>
+                                <Plus size={15} />
+                                {imports.busy ? "Adding…" : "Add books"}
+                            </GhostButton>
+                        )}
                     </header>
 
                 <main className="relative min-h-0 flex-1 overflow-hidden">
                     <AnimatePresence custom={move} initial={false}>
                         <motion.div
-                            key={tab}
+                            key={page}
                             custom={move}
                             variants={pages}
                             initial="enter"
@@ -264,39 +315,14 @@ export default function App() {
                             data-scroll
                             className="absolute inset-0 overflow-y-auto bg-background"
                         >
-                            {tab === "reading" ? (
-                                <Reading
-                                    books={data.books}
-                                    loaded={loaded}
-                                    onOpen={openBook}
-                                    onAdd={imports.pick}
-                                    onSearch={() => go("library", true)}
-                                    onLibrary={() => go("library")}
-                                    onSettings={() => go("settings")}
-                                />
-                            ) : tab === "library" ? (
-                                <Library
-                                    books={data.books}
-                                    home={again}
-                                    busy={imports.busy}
-                                    focusSearch={searchAsked}
-                                    onAdd={imports.pick}
-                                    onOpen={openBook}
-                                    onChanged={refresh}
-                                    onPlace={setPlace}
-                                />
-                            ) : tab === "notes" ? (
-                                <Bookmarks
-                                    books={data.books}
-                                    bookmarks={data.bookmarks}
-                                    highlights={data.highlights}
-                                    onOpen={openBook}
-                                    onChanged={refresh}
-                                />
-                            ) : tab === "stats" ? (
-                                <Stats data={data} onBack={narrow ? () => go("settings") : undefined} />
+                            {/* Notes and Settings rule their own blank space, beside their rail */}
+                            {page === "notes" || page === "settings" ? (
+                                content
                             ) : (
-                                <Settings onChanged={refresh} onStats={() => go("stats")} />
+                                <div className="flex min-h-full flex-col">
+                                    <div>{content}</div>
+                                    <Ground />
+                                </div>
                             )}
                         </motion.div>
                     </AnimatePresence>
@@ -310,22 +336,25 @@ export default function App() {
                     className="relative z-10 flex shrink-0 border-t border-hairline bg-panel md:hidden"
                     style={{ paddingBottom: "env(safe-area-inset-bottom)" }}
                 >
-                    <SlideIndicator box={bar.box} animate={bar.animate} className="rounded-[9px] border border-edge bg-tint" />
-                    {PHONE_TABS.map(({ id, label, icon: Icon }) => (
-                        <button
-                            key={id}
-                            type="button"
-                            onClick={() => go(id)}
-                            aria-current={tab === id ? "page" : undefined}
-                            data-active={tab === id}
-                            className={`press relative m-1 flex min-h-[52px] flex-1 flex-col items-center justify-center gap-1 text-xs ${
-                                tab === id ? "font-semibold text-brand" : "text-muted-foreground"
-                            }`}
-                        >
-                            <Icon size={21} strokeWidth={1.6} />
-                            {label}
-                        </button>
-                    ))}
+                    <SlideIndicator box={bar.box} animate={bar.animate} className="rounded-(--r-control) border border-edge bg-tint" />
+                    {PHONE_TABS.map(({ id, label, icon: Icon }) => {
+                        const on = page === id || (id === "more" && underMore);
+                        return (
+                            <button
+                                key={id}
+                                type="button"
+                                onClick={() => go(id)}
+                                aria-current={on ? "page" : undefined}
+                                data-active={on}
+                                className={`press relative m-1 flex min-h-[52px] flex-1 flex-col items-center justify-center gap-1 text-xs ${
+                                    on ? "font-semibold text-brand" : "text-muted-foreground"
+                                }`}
+                            >
+                                <Icon size={21} strokeWidth={1.6} />
+                                {label}
+                            </button>
+                        );
+                    })}
                 </nav>
             </div>
 
@@ -358,7 +387,7 @@ export default function App() {
                         animate={{ opacity: 1, y: 0, scale: 1, transition: { default: springs.base, opacity: fade.in } }}
                         exit={{ opacity: 0, y: 12, transition: fade.out }}
                     >
-                        <span className="rounded-[7px] bg-foreground px-4 py-2 font-mono text-xs text-background shadow-lg">{imports.notice}</span>
+                        <span className="rounded-(--r-control) bg-foreground px-4 py-2 font-mono text-xs text-background shadow-lg">{imports.notice}</span>
                     </motion.div>
                 ) : null}
                 {imports.dragging ? (
@@ -369,7 +398,7 @@ export default function App() {
                         exit={{ opacity: 0, transition: fade.out }}
                     >
                         <motion.div
-                            className="rounded-[9px] border border-dashed border-edge bg-card px-10 py-8 text-center"
+                            className="rounded-(--r-card) border border-dashed border-edge bg-card px-10 py-8 text-center"
                             initial={{ scale: 0.9 }}
                             animate={{ scale: 1, transition: springs.base }}
                         >
@@ -380,6 +409,7 @@ export default function App() {
                 ) : null}
             </AnimatePresence>
 
+            <UndoToast />
             <UpdateRunner />
         </MotionConfig>
     );

@@ -8,10 +8,10 @@ import { seriesIn, shelve } from "@/lib/series";
 import { updateSettings, useSettings } from "@/lib/settings";
 import { STATUSES } from "./BookMenu";
 import { BookCard, BookRow, SeriesCard, SeriesRow } from "./LibraryItems";
-import { Segmented, SwapIcon, useCascade, useNarrow } from "./motion";
+import { SwapIcon, useCascade, useNarrow } from "./motion";
 import type { Open } from "./Reading";
 import { SeriesView } from "./SeriesView";
-import { CARD, IconButton, PageTitle, PrimaryButton } from "./ui";
+import { CARD, Chips, EmptyState, GhostButton, IconButton, PageTitle, PrimaryButton } from "./ui";
 
 type TypeFilter = "all" | "epub" | "cbz";
 type Sort = "recent" | "title" | "author" | "added";
@@ -21,6 +21,7 @@ const GLIDE_LIMIT = 60;
 
 export function Library({
     books,
+    loaded,
     busy,
     focusSearch,
     home,
@@ -30,6 +31,7 @@ export function Library({
     onPlace,
 }: {
     books: Book[];
+    loaded: boolean;
     busy: boolean;
     /** Put the cursor in the search box on arrival */
     focusSearch: boolean;
@@ -94,9 +96,10 @@ export function Library({
     const page = useRef<HTMLDivElement | null>(null);
     /** Where the library was scrolled to before going into a series */
     const left = useRef(0);
-    const scrollTo = (top: number) => requestAnimationFrame(() => page.current?.parentElement?.scrollTo({ top }));
+    const scroller = () => page.current?.closest("[data-scroll]");
+    const scrollTo = (top: number) => requestAnimationFrame(() => scroller()?.scrollTo({ top }));
     const enter = (key: string) => {
-        left.current = page.current?.parentElement?.scrollTop ?? 0;
+        left.current = scroller()?.scrollTop ?? 0;
         setOpenKey(key);
         scrollTo(0);
     };
@@ -117,7 +120,12 @@ export function Library({
     const inProgress = books.filter((b) => b.status === "reading").length;
     const filtering = query || type !== "all" || status !== "all";
     const glide = entries.length <= GLIDE_LIMIT;
-    const select = "h-9 rounded-[7px] border border-hairline bg-card px-2.5 text-[13px]";
+    const select = "h-(--h-control) rounded-(--r-control) border border-hairline bg-card px-2.5 text-[13px]";
+    const clear = () => {
+        setQuery("");
+        setType("all");
+        setStatus("all");
+    };
 
     if (inside) {
         return (
@@ -147,9 +155,9 @@ export function Library({
             className="mx-auto max-w-[1180px] px-4 py-4 md:px-9 md:py-7"
         >
             <div className="mb-5 flex items-start justify-between gap-4">
-                <PageTitle title="Library" sub={`${books.length} ${books.length === 1 ? "title" : "titles"} · ${inProgress} in progress`} />
+                <PageTitle title="Library" sub={books.length ? `${books.length} ${books.length === 1 ? "title" : "titles"} · ${inProgress} in progress` : null} />
                 {/* Wider windows have "Add books" across the top */}
-                {narrow ? (
+                {narrow && books.length ? (
                     <PrimaryButton onClick={onAdd} disabled={busy}>
                         <Plus size={15} />
                         {busy ? "Adding…" : "Add"}
@@ -157,8 +165,8 @@ export function Library({
                 ) : null}
             </div>
 
-            <div className="mb-4 flex flex-wrap items-center gap-2">
-                <label className="flex h-9 min-w-[180px] flex-1 items-center gap-2 rounded-[7px] border border-hairline bg-card px-3 text-[13px] focus-within:border-edge">
+            <div className={`mb-4 flex flex-wrap items-center gap-2 ${books.length ? "" : "hidden"}`}>
+                <label className="flex h-(--h-control) min-w-[180px] flex-1 items-center gap-2 rounded-(--r-control) border border-hairline bg-card px-3 text-[13px] focus-within:border-edge">
                     <Search size={14} className="text-faint" />
                     <input
                         ref={search}
@@ -181,7 +189,7 @@ export function Library({
                     <option value="title">Title</option>
                     <option value="author">Author</option>
                 </select>
-                <Segmented
+                <Chips
                     label="Kind"
                     value={type}
                     onChange={setType}
@@ -207,11 +215,23 @@ export function Library({
             </div>
 
             <div>
-                {shown.length === 0 ? (
-                    <p className="rounded-[9px] border border-dashed border-border px-6 py-9 text-center text-[13px] text-muted-foreground">
-                        {filtering ? "Nothing matches that." : "Nothing here yet."}
-                    </p>
-                ) : null}
+                {!loaded || shown.length ? null : filtering ? (
+                    <EmptyState title="Nothing matches that" action={<GhostButton onClick={clear}>Clear search and filters</GhostButton>}>
+                        Try part of a title, author or series.
+                    </EmptyState>
+                ) : (
+                    <EmptyState
+                        title="No books yet"
+                        action={
+                            <PrimaryButton onClick={onAdd} disabled={busy}>
+                                <Plus size={15} />
+                                {busy ? "Adding…" : "Add books"}
+                            </PrimaryButton>
+                        }
+                    >
+                        Add EPUB or PDF books and CBZ or CBR comics to start your library.
+                    </EmptyState>
+                )}
                 {view === "grid" ? (
                     <ul key="grid" className="grid grid-cols-3 gap-x-3.5 gap-y-5 md:grid-cols-[repeat(auto-fill,minmax(128px,1fr))] md:gap-5">
                         <AnimatePresence mode="popLayout">

@@ -22,6 +22,7 @@ import { updateSettings, useSettings, type Settings } from "@/lib/settings";
 import { useBackButton } from "@/lib/back";
 import { useReadingTime } from "@/lib/readingTime";
 import { useVolumeKeys } from "@/lib/volume";
+import { removeLater, useHidden } from "@/lib/undo";
 import { SwapIcon, useNarrow } from "./motion";
 import { NextVolume } from "./NextVolume";
 import { PdfPage } from "./PdfPage";
@@ -72,6 +73,7 @@ export function ComicReader({
     const [shape, setShape] = useState(2 / 3);
     const [outline, setOutline] = useState<OutlineItem[]>([]);
     const [marks, setMarks] = useState<Bookmark[]>([]);
+    const hidden = useHidden();
     const [panel, setPanel] = useState(false);
     const [marked, setMarked] = useState(false);
     /** Turned past the last page of a book that has a volume after it */
@@ -438,10 +440,7 @@ export function ComicReader({
             // Nothing was saved, so the tick doesn't show
         }
     };
-    const removeMark = async (id: string) => {
-        await api.removeBookmark(id).catch(() => {});
-        setMarks((x) => x.filter((m) => m.id !== id));
-    };
+    const removeMark = (id: string) => removeLater(id, "Bookmark", () => api.removeBookmark(id));
 
     // ---- sizing the image -----------------------------------------------------------
     let width: number | undefined;
@@ -492,7 +491,7 @@ export function ComicReader({
                 <div className="flex h-full flex-col items-center justify-center gap-3 px-8 text-center">
                     <p className="text-xl font-bold">This {isPdf ? "PDF" : "comic"} couldn't be opened</p>
                     <p className="max-w-sm text-[13px] text-white/60">{error}</p>
-                    <button type="button" onClick={close} className="rounded-lg border border-white/30 px-4 py-2 text-[13px]">
+                    <button type="button" onClick={close} className="min-h-(--h-control) rounded-(--r-control) border border-white/30 px-4 text-[13px]">
                         Back to library
                     </button>
                 </div>
@@ -579,7 +578,11 @@ export function ComicReader({
                                     onSize: (w, h) => setNatural({ w, h }),
                                 })
                             )
-                        ) : null}
+                        ) : (
+                            <p role="status" className="m-auto font-mono text-xs uppercase tracking-widest text-white/60">
+                                Opening…
+                            </p>
+                        )}
                     </div>
 
                     <div className={`${barClass} top-0 h-12 ${chrome ? "" : "-translate-y-full"}`} style={{ top: "env(safe-area-inset-top)" }}>
@@ -671,7 +674,8 @@ export function ComicReader({
                             <PdfPanel
                                 key="panel"
                                 outline={outline}
-                                marks={marks}
+                                marks={marks.filter((m) => !hidden.has(m.id))}
+                                onAdd={addMark}
                                 page={page}
                                 onJump={(p) => {
                                     setPanel(false);
