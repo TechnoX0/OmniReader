@@ -313,12 +313,6 @@ input[type="range"].scrub:active::-webkit-slider-thumb {
     color: var(--faint);
 }
 
-/* Ruled paper, for blank space. Never behind words. */
-@utility ground-ruled {
-    background-image: linear-gradient(var(--hairline) 1px, transparent 1px);
-    background-size: 100% 28px;
-}
-
 /* Phones: a small control keeps its look and takes a 44px touch */
 @utility tap {
     @media (max-width: 767px) {

@@ -11,7 +11,7 @@ import { removeLater, useHidden } from "@/lib/undo";
 import { Dialog, useCascade } from "./motion";
 import { Outline } from "./Outline";
 import type { Open } from "./Reading";
-import { Badge, CARD, Chips, EmptyState, GhostButton, Ground, PageTitle, PrimaryButton, SectionHeader, Strip } from "./ui";
+import { Badge, CARD, Chips, EmptyState, GhostButton, PageTitle, PrimaryButton, SectionHeader, Strip } from "./ui";
 
 type Show = "all" | "highlights" | "noted" | "bookmarks";
 
@@ -288,7 +288,6 @@ export function Bookmarks({
                         ))}
                     </div>
                 </div>
-                <Ground />
             </div>
             {groups.length ? <Outline parts={groups.map((g) => ({ id: g.book.id, label: g.book.title }))} /> : null}
 

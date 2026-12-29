@@ -17,7 +17,7 @@ import { SlideIndicator, useNarrow, useSlideIndicator } from "./components/motio
 import { Reading } from "./components/Reading";
 import { Settings } from "./components/Settings";
 import { Stats } from "./components/Stats";
-import { GhostButton, Ground, IconButton } from "./components/ui";
+import { GhostButton, IconButton } from "./components/ui";
 import { UndoToast } from "./components/UndoToast";
 import { UpdateRunner } from "./components/UpdateRunner";
 
@@ -315,15 +315,7 @@ export default function App() {
                             data-scroll
                             className="absolute inset-0 overflow-y-auto bg-background"
                         >
-                            {/* Notes and Settings rule their own blank space, beside their rail */}
-                            {page === "notes" || page === "settings" ? (
-                                content
-                            ) : (
-                                <div className="flex min-h-full flex-col">
-                                    <div>{content}</div>
-                                    <Ground />
-                                </div>
-                            )}
+                            {content}
                         </motion.div>
                     </AnimatePresence>
                 </main>

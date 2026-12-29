@@ -16,7 +16,7 @@ import {
 import { pressPoint, revealTheme } from "@/lib/motion";
 import { Segmented, useCascade } from "./motion";
 import { Outline } from "./Outline";
-import { Badge, CARD, GhostButton, Ground, PageTitle, PrimaryButton, Strip } from "./ui";
+import { Badge, CARD, GhostButton, PageTitle, PrimaryButton, Strip } from "./ui";
 
 const onPhone = onAndroid;
 
@@ -309,7 +309,6 @@ export function Settings({ onChanged, onBack }: { onChanged: () => void; onBack?
                         </Section>
                     </div>
                 </div>
-                <Ground />
             </div>
             <Outline parts={parts.map((p) => ({ id: p, label: p }))} />
         </div>

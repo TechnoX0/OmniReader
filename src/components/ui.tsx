@@ -195,8 +195,3 @@ export function EmptyState({ title, children, action, className = "" }: { title:
         </div>
     );
 }
-
-/** Ruled paper over whatever of the page is left blank */
-export function Ground() {
-    return <div aria-hidden className="ground-ruled mt-3 flex-1" />;
-}
