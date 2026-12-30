@@ -1,5 +1,5 @@
-//! Reads what the app needs from an EPUB: title, author, cover, reading order
-//! and table of contents. The text itself is served as-is to the web view.
+//! Reads what the app needs from an EPUB: title, author, cover, summary, reading
+//! order and table of contents. The text itself is served as-is to the web view.
 
 use std::collections::HashMap;
 
@@ -7,7 +7,7 @@ use percent_encoding::percent_decode_str;
 use roxmltree::{Document, Node, ParsingOptions};
 use serde::Serialize;
 
-use crate::archive::{read_text, Zip};
+use crate::archive::{entry_size, read_text, Zip};
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
 pub struct TocItem {
@@ -24,6 +24,12 @@ pub struct Parsed {
     /// The series the book says it is part of, and its number there
     pub series: Option<String>,
     pub series_index: Option<f32>,
+    /// The publisher's summary, as plain text
+    pub description: Option<String>,
+    /// Genres and subjects the book lists
+    pub tags: Vec<String>,
+    /// Unpacked size of the chapters: how long the book is, roughly
+    pub length: u64,
     /// Path of the cover image inside the archive
     pub cover: Option<String>,
     /// Paths of the chapters, in reading order
@@ -94,6 +100,117 @@ fn first_text(doc: &Document, name: &str) -> Option<String> {
         .find(|n| is_el(n, name))
         .map(text_of)
         .filter(|s| !s.is_empty())
+}
+
+fn decode_entity(name: &str) -> Option<char> {
+    Some(match name {
+        "amp" => '&',
+        "lt" => '<',
+        "gt" => '>',
+        "quot" => '"',
+        "apos" => '\'',
+        "nbsp" => ' ',
+        "ndash" => '\u{2013}',
+        "mdash" => '\u{2014}',
+        "lsquo" => '\u{2018}',
+        "rsquo" => '\u{2019}',
+        "ldquo" => '\u{201c}',
+        "rdquo" => '\u{201d}',
+        "hellip" => '\u{2026}',
+        _ => {
+            let number = name.strip_prefix('#')?;
+            let code = match number.strip_prefix(['x', 'X']) {
+                Some(hex) => u32::from_str_radix(hex, 16).ok()?,
+                None => number.parse().ok()?,
+            };
+            char::from_u32(code)?
+        }
+    })
+}
+
+/// A summary as plain paragraphs, one a line. Files often hold it as HTML.
+pub fn plain_text(raw: &str) -> Option<String> {
+    let mut text = String::new();
+    let mut rest = raw;
+    let mut html = false;
+    let mut breaks = Vec::new();
+    while let Some(start) = rest.find('<') {
+        let after = &rest[start + 1..];
+        let is_tag = after.starts_with(|c: char| c.is_ascii_alphabetic() || c == '/' || c == '!');
+        match after.find('>').filter(|_| is_tag) {
+            Some(end) => {
+                html = true;
+                text.push_str(&rest[..start]);
+                let tag = after[..end]
+                    .trim_start_matches('/')
+                    .split(|c: char| !c.is_ascii_alphanumeric())
+                    .next()
+                    .unwrap_or("")
+                    .to_ascii_lowercase();
+                if matches!(tag.as_str(), "p" | "br" | "div" | "li" | "h1" | "h2" | "h3" | "h4") {
+                    breaks.push(text.len());
+                }
+                rest = &after[end + 1..];
+            }
+            None => {
+                text.push_str(&rest[..=start]);
+                rest = after;
+            }
+        }
+    }
+    text.push_str(rest);
+    // In HTML the source's own line breaks mean nothing; only the tags make paragraphs
+    if html {
+        let mut bytes = text.into_bytes();
+        for b in bytes.iter_mut().filter(|b| matches!(**b, b'\n' | b'\r')) {
+            *b = b' ';
+        }
+        text = String::from_utf8_lossy(&bytes).into_owned();
+        for at in breaks.into_iter().rev() {
+            text.insert(at, '\n');
+        }
+    }
+
+    let mut decoded = String::with_capacity(text.len());
+    let mut rest = text.as_str();
+    while let Some(start) = rest.find('&') {
+        decoded.push_str(&rest[..start]);
+        let after = &rest[start + 1..];
+        match after.find(';').filter(|end| *end <= 8).and_then(|end| Some((end, decode_entity(&after[..end])?))) {
+            Some((end, c)) => {
+                decoded.push(c);
+                rest = &after[end + 1..];
+            }
+            None => {
+                decoded.push('&');
+                rest = after;
+            }
+        }
+    }
+    decoded.push_str(rest);
+
+    let lines: Vec<String> = decoded
+        .lines()
+        .map(|line| line.split_whitespace().collect::<Vec<_>>().join(" "))
+        .filter(|line| !line.is_empty())
+        .collect();
+    let out: String = lines.join("\n").chars().take(4000).collect();
+    (!out.is_empty()).then_some(out)
+}
+
+/// Short, distinct genre names out of lists that may be packed into one field
+pub fn tags_from<I: IntoIterator<Item = String>>(fields: I) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for field in fields {
+        for tag in field.split([',', ';']).map(str::trim) {
+            let fits = !tag.is_empty() && tag.chars().count() <= 40;
+            if fits && !out.iter().any(|t| t.to_lowercase() == tag.to_lowercase()) {
+                out.push(tag.to_string());
+            }
+        }
+    }
+    out.truncate(8);
+    out
 }
 
 /// The series named in the package file: the EPUB 3 way, or the tags Calibre writes
@@ -282,11 +399,21 @@ pub fn parse(zip: &mut Zip) -> Result<Parsed, String> {
     }
 
     let (series, series_index) = series_of(&opf);
+    let description = opf
+        .descendants()
+        .find(|n| is_el(n, "description"))
+        .map(|n| n.descendants().filter_map(|d| d.is_text().then(|| d.text()).flatten()).collect::<String>())
+        .and_then(|raw| plain_text(&raw));
+    let tags = tags_from(opf.descendants().filter(|n| is_el(n, "subject")).map(text_of));
+    let length = spine.iter().map(|href| entry_size(zip, href)).sum();
     Ok(Parsed {
         title: first_text(&opf, "title"),
         author: first_text(&opf, "creator"),
         series,
         series_index,
+        description,
+        tags,
+        length,
         cover,
         spine,
         toc,
@@ -308,6 +435,10 @@ mod tests {
   <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
     <dc:title>The Long Tide</dc:title>
     <dc:creator>Ines Varga</dc:creator>
+    <dc:description>&lt;p&gt;Salt &amp;amp; water.&lt;/p&gt;
+&lt;p&gt;A &lt;i&gt;long&lt;/i&gt; wait.&lt;/p&gt;</dc:description>
+    <dc:subject>Fantasy, Sea stories</dc:subject>
+    <dc:subject>fantasy</dc:subject>
   </metadata>
   <manifest>
     <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
@@ -352,6 +483,15 @@ mod tests {
         assert_eq!(parsed.toc[1].level, 1);
         assert_eq!(parsed.toc[1].href, "OEBPS/text/ch 1.xhtml#part");
         assert_eq!(parsed.toc[2].href, "OEBPS/text/ch2.xhtml");
+        assert_eq!(parsed.description.as_deref(), Some("Salt & water.\nA long wait."));
+        assert_eq!(parsed.tags, vec!["Fantasy", "Sea stories"]);
+        assert_eq!(parsed.length, 20);
+    }
+
+    #[test]
+    fn keeps_plain_summaries_as_they_are() {
+        assert_eq!(plain_text("One < two.\n\nThree&#8230;").as_deref(), Some("One < two.\nThree\u{2026}"));
+        assert_eq!(plain_text("  <p> </p> "), None);
     }
 
     #[test]

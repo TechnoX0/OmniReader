@@ -75,6 +75,9 @@ pub struct Book {
     /// Its number in the series
     #[serde(default)]
     pub series_index: Option<f32>,
+    /// Unpacked size of an EPUB's chapters, which says how long it is. Missing means not worked out yet.
+    #[serde(default)]
+    pub length: Option<u64>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -205,6 +208,7 @@ mod tests {
                 rtl: false,
                 series: None,
                 series_index: None,
+                length: None,
             });
             store.save(&data).unwrap();
         }

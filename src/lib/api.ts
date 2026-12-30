@@ -21,6 +21,14 @@ export interface Book {
     /** Empty when it belongs to none */
     series: string | null;
     seriesIndex: number | null;
+    /** Unpacked size of an EPUB's chapters, which says how long it is */
+    length: number | null;
+}
+
+/** What a book's file says about it */
+export interface BookDetails {
+    description: string | null;
+    tags: string[];
 }
 
 export interface Bookmark {
@@ -135,6 +143,7 @@ export function bookPathFromUrl(id: string, url: string): string | null {
 
 export const api = {
     library: () => invoke<Library>("list_library"),
+    bookDetails: (id: string) => invoke<BookDetails>("book_details", { id }),
     /** `names` are the files' own names, for paths that don't carry them */
     importBooks: (paths: string[], names?: (string | null)[]) => invoke<ImportResult[]>("import_books", { paths, names }),
     finishPdf: (id: string, pages: number, title: string | null, author: string | null, cover: number[] | null) =>

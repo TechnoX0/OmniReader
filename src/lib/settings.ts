@@ -42,7 +42,7 @@ export interface Settings {
     pdf: Settings["comic"];
     /** Phones: turn pages with the volume buttons while a book is open */
     volumeKeys: boolean;
-    libraryView: "list" | "grid";
+    libraryView: "list" | "grid" | "shelf";
     /** Desktop: a folder that is looked through for new books each time the library opens */
     watchFolder: string | null;
 }

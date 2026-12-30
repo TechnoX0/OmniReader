@@ -29,6 +29,13 @@ pub struct EpubInfo {
     pub toc: Vec<epub::TocItem>,
 }
 
+/// What a book's file says about it, read when the shelf shows it
+#[derive(Serialize, Default)]
+pub struct BookDetails {
+    pub description: Option<String>,
+    pub tags: Vec<String>,
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RestoreSummary {
@@ -60,36 +67,45 @@ fn series_for(said: (Option<String>, Option<f32>), title: &str) -> (String, Opti
     }
 }
 
-/// Books added before series were read get theirs now, once
-fn fill_in_series(store: &Store) {
+/// Books added before series or lengths were read get theirs now, once
+fn fill_in_details(store: &Store) {
     let missing: Vec<(String, String, Kind, String)> = store
         .lock()
         .books
         .iter()
-        .filter(|b| b.series.is_none())
+        .filter(|b| b.series.is_none() || (b.kind == Kind::Epub && b.length.is_none()))
         .map(|b| (b.id.clone(), b.file.clone(), b.kind, b.title.clone()))
         .collect();
     if missing.is_empty() {
         return;
     }
     // Files are read without holding the lock
-    let found: Vec<(String, (String, Option<f32>))> = missing
+    let found: Vec<(String, (String, Option<f32>), u64)> = missing
         .into_iter()
         .map(|(id, file, kind, title)| {
             let path = store.books_dir().join(file);
+            let mut length = 0;
             let said = match kind {
-                Kind::Epub => open_zip(&path).and_then(|mut z| epub::parse(&mut z)).map(|p| (p.series, p.series_index)),
+                Kind::Epub => open_zip(&path).and_then(|mut z| epub::parse(&mut z)).map(|p| {
+                    length = p.length;
+                    (p.series, p.series_index)
+                }),
                 Kind::Cbz => open_zip(&path).and_then(|mut z| comic::parse(&mut z)).map(|p| (p.series, p.series_index)),
                 Kind::Pdf => Ok((None, None)),
             };
-            (id, series_for(said.unwrap_or_default(), &title))
+            (id, series_for(said.unwrap_or_default(), &title), length)
         })
         .collect();
     let mut data = store.lock();
-    for (id, (name, index)) in found {
-        if let Some(book) = data.books.iter_mut().find(|b| b.id == id && b.series.is_none()) {
+    for (id, (name, index), length) in found {
+        let Some(book) = data.books.iter_mut().find(|b| b.id == id) else { continue };
+        if book.series.is_none() {
             book.series = Some(name);
             book.series_index = index;
+        }
+        // A book that can't be read counts as 0, so it isn't tried again every time
+        if book.kind == Kind::Epub && book.length.is_none() {
+            book.length = Some(length);
         }
     }
     let _ = store.save(&data);
@@ -164,6 +180,7 @@ fn import_one(app: &AppHandle, store: &Store, raw: &str, name: Option<&str>) -> 
         let id = uuid::Uuid::new_v4().to_string();
         let fallback_title = name_hint(name.filter(|n| !n.is_empty()).unwrap_or(raw));
 
+        let mut length = None;
         let (title, author, cover, pages, rtl, said) = if kind == Kind::Pdf {
             // The app reads a PDF's title, page count and cover itself, then calls finish_pdf
             (None, None, None, None, false, (None, None))
@@ -171,6 +188,7 @@ fn import_one(app: &AppHandle, store: &Store, raw: &str, name: Option<&str>) -> 
             let mut zip = open_zip(&tmp)?;
             let (title, author, cover_entry, pages, rtl, said) = if kind == Kind::Epub {
                 let p = epub::parse(&mut zip)?;
+                length = Some(p.length);
                 (p.title, p.author, p.cover, None, false, (p.series, p.series_index))
             } else {
                 let p = comic::parse(&mut zip)?;
@@ -211,6 +229,7 @@ fn import_one(app: &AppHandle, store: &Store, raw: &str, name: Option<&str>) -> 
             rtl,
             series: Some(series),
             series_index,
+            length,
         })
     })();
 
@@ -230,7 +249,7 @@ fn import_one(app: &AppHandle, store: &Store, raw: &str, name: Option<&str>) -> 
 
 #[tauri::command(async)]
 pub fn list_library(store: State<'_, Store>) -> LibraryData {
-    fill_in_series(&store);
+    fill_in_details(&store);
     store.lock().clone()
 }
 
@@ -389,6 +408,22 @@ pub fn epub_info(store: State<'_, Store>, id: String) -> Result<EpubInfo, String
     let mut zip = open_zip(&path)?;
     let parsed = epub::parse(&mut zip)?;
     Ok(EpubInfo { spine: parsed.spine, toc: parsed.toc })
+}
+
+#[tauri::command(async)]
+pub fn book_details(store: State<'_, Store>, id: String) -> Result<BookDetails, String> {
+    let (path, kind) = store.book_file(&id)?;
+    Ok(match kind {
+        Kind::Epub => {
+            let p = epub::parse(&mut open_zip(&path)?)?;
+            BookDetails { description: p.description, tags: p.tags }
+        }
+        Kind::Cbz => {
+            let p = comic::parse(&mut open_zip(&path)?)?;
+            BookDetails { description: p.description, tags: p.tags }
+        }
+        Kind::Pdf => BookDetails::default(),
+    })
 }
 
 #[tauri::command(async)]

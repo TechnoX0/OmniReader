@@ -97,6 +97,7 @@ pub fn run() {
             commands::set_rtl,
             commands::save_progress,
             commands::epub_info,
+            commands::book_details,
             commands::comic_pages,
             commands::add_bookmark,
             commands::remove_bookmark,

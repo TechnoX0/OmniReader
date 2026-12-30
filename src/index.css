@@ -51,6 +51,7 @@
     --muted-foreground: #585650;
     --faint: #6b6861;
     --dot: #d9d7d1;
+    --plank: #b99d7c;
     --brand: var(--accent-ink);
     --primary: var(--accent-fill);
     --primary-foreground: #19150a;
@@ -75,6 +76,7 @@
     --muted-foreground: #a19e96;
     --faint: #86837b;
     --dot: #2a2927;
+    --plank: #3a2c20;
     --brand: var(--accent-fill);
     --primary: var(--accent-fill);
     --primary-foreground: #19150a;

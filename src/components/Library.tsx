@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { LayoutGrid, List, Plus, Search } from "lucide-react";
+import { LayoutGrid, LibraryBig, List, Plus, Search } from "lucide-react";
 import { STATUS_LABEL, type Book, type Status } from "@/lib/api";
 import { useBackButton } from "@/lib/back";
 import { rowMotion } from "@/lib/motion";
@@ -8,13 +8,20 @@ import { seriesIn, shelve } from "@/lib/series";
 import { updateSettings, useSettings } from "@/lib/settings";
 import { STATUSES } from "./BookMenu";
 import { BookCard, BookRow, SeriesCard, SeriesRow } from "./LibraryItems";
-import { SwapIcon, useCascade, useNarrow } from "./motion";
+import { useCascade, useNarrow } from "./motion";
 import type { Open } from "./Reading";
 import { SeriesView } from "./SeriesView";
+import { Shelf } from "./Shelf";
 import { CARD, Chips, EmptyState, GhostButton, IconButton, PageTitle, PrimaryButton } from "./ui";
 
 type TypeFilter = "all" | "epub" | "cbz";
 type Sort = "recent" | "title" | "author" | "added";
+
+const VIEWS = [
+    { id: "grid", label: "Covers", icon: LayoutGrid },
+    { id: "list", label: "List", icon: List },
+    { id: "shelf", label: "Shelf", icon: LibraryBig },
+] as const;
 
 /** Past this many, items no longer glide to new places (measuring them all makes the page slow) */
 const GLIDE_LIMIT = 60;
@@ -84,6 +91,12 @@ export function Library({
         }
         return list;
     }, [shown, series, sort]);
+
+    // On the shelf a series isn't folded away: its books stand together, in order
+    const groups = useMemo(() => {
+        const ids = new Set(shown.map((b) => b.id));
+        return entries.map((e) => (e.type === "book" ? [e.book] : e.series.books.filter((b) => ids.has(b.id))));
+    }, [entries, shown]);
 
     // ---- inside one series ---------------------------------------------------------
     const [openKey, setOpenKey] = useState<string | null>(null);
@@ -177,12 +190,13 @@ export function Library({
                         className="w-full bg-transparent outline-none placeholder:text-faint"
                     />
                 </label>
-                <IconButton
-                    label={view === "list" ? "Show covers" : "Show list"}
-                    onClick={() => updateSettings({ libraryView: view === "list" ? "grid" : "list" })}
-                >
-                    <SwapIcon showSecond={view === "grid"} first={<LayoutGrid size={16} />} second={<List size={16} />} />
-                </IconButton>
+                <div role="group" aria-label="View" className="flex rounded-(--r-control) border border-hairline bg-card">
+                    {VIEWS.map(({ id, label, icon: Icon }) => (
+                        <IconButton key={id} label={label} active={view === id} onClick={() => updateSettings({ libraryView: id })} className="size-[calc(var(--h-control)-2px)]">
+                            <Icon size={16} />
+                        </IconButton>
+                    ))}
+                </div>
                 <select value={sort} onChange={(e) => setSort(e.target.value as Sort)} aria-label="Sort by" className={select}>
                     <option value="recent">Recently read</option>
                     <option value="added">Recently added</option>
@@ -246,6 +260,8 @@ export function Library({
                             ))}
                         </AnimatePresence>
                     </ul>
+                ) : view === "shelf" ? (
+                    shown.length ? <Shelf key="shelf" groups={groups} seriesKeys={series} onSeries={enter} {...item} /> : null
                 ) : (
                     <ul key="list" className={`relative ${entries.length ? CARD : ""}`}>
                         <AnimatePresence mode="popLayout">

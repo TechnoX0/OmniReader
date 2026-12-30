@@ -9,7 +9,7 @@ import { Cover } from "./Cover";
 import type { Open } from "./Reading";
 import { Badge, ProgressBar } from "./ui";
 
-function progressLabel(b: Book): string {
+export function progressLabel(b: Book): string {
     if (b.status === "completed") return "done";
     if (!b.lastRead) return "new";
     if (b.kind !== "epub" && b.pages) {

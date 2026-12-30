@@ -3,7 +3,7 @@ import { coverUrl, type Book } from "@/lib/api";
 const CLOTH = ["#2f4a43", "#7a3b2e", "#33415c", "#1f5560", "#5b4a2f", "#43364f", "#2c4a5a", "#4a4a46", "#6a3147", "#3d5230", "#71491d"];
 
 /** The same title always gets the same colour */
-function clothFor(title: string): string {
+export function clothFor(title: string): string {
     let n = 0;
     for (let i = 0; i < title.length; i++) n = (n * 31 + title.charCodeAt(i)) >>> 0;
     return CLOTH[n % CLOTH.length];

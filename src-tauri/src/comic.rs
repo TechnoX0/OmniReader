@@ -3,6 +3,7 @@
 use roxmltree::Document;
 
 use crate::archive::{natural_cmp, read_text, Zip};
+use crate::epub::{plain_text, tags_from};
 
 pub struct Parsed {
     /// Image entries in reading order
@@ -11,6 +12,8 @@ pub struct Parsed {
     pub author: Option<String>,
     pub series: Option<String>,
     pub series_index: Option<f32>,
+    pub description: Option<String>,
+    pub tags: Vec<String>,
     /// ComicInfo.xml marks the comic as manga (read right to left)
     pub rtl: bool,
 }
@@ -51,6 +54,7 @@ pub fn parse(zip: &mut Zip) -> Result<Parsed, String> {
     }
     let (mut title, mut author, mut rtl) = (None, None, false);
     let (mut series, mut series_index) = (None, None);
+    let (mut description, mut tags) = (None, Vec::new());
     if let Ok(text) = read_text(zip, "ComicInfo.xml") {
         if let Ok(doc) = Document::parse(text.trim_start_matches('\u{feff}')) {
             title = field(&doc, "Title").or_else(|| {
@@ -62,10 +66,12 @@ pub fn parse(zip: &mut Zip) -> Result<Parsed, String> {
             author = field(&doc, "Writer");
             series = field(&doc, "Series");
             series_index = field(&doc, "Number").and_then(|n| n.parse().ok());
+            description = field(&doc, "Summary").and_then(|s| plain_text(&s));
+            tags = tags_from(field(&doc, "Genre"));
             rtl = field(&doc, "Manga").map(|m| m == "YesAndRightToLeft").unwrap_or(false);
         }
     }
-    Ok(Parsed { pages, title, author, series, series_index, rtl })
+    Ok(Parsed { pages, title, author, series, series_index, description, tags, rtl })
 }
 
 #[cfg(test)]

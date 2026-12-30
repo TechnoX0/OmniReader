@@ -38,6 +38,12 @@ pub fn read_entry(zip: &mut Zip, name: &str) -> Result<Vec<u8>, String> {
     Ok(buf)
 }
 
+/// How big a file in the archive is once unpacked, or 0 if it isn't there
+pub fn entry_size(zip: &mut Zip, name: &str) -> u64 {
+    let Some(index) = find_index(zip, name) else { return 0 };
+    zip.by_index_raw(index).map(|entry| entry.size()).unwrap_or(0)
+}
+
 pub fn read_text(zip: &mut Zip, name: &str) -> Result<String, String> {
     let bytes = read_entry(zip, name)?;
     Ok(String::from_utf8_lossy(&bytes).into_owned())
