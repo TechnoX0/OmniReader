@@ -5,7 +5,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { X } from "lucide-react";
 import { api, type Book, type BookDetails } from "@/lib/api";
 import { useBackButton } from "@/lib/back";
-import { fade, springs } from "@/lib/motion";
+import { fade, reducedMotion, springs } from "@/lib/motion";
 import { seriesKey } from "@/lib/series";
 import { shortAuthor, spineHeight, spineWidth, useSpineColor } from "@/lib/spine";
 import { BookMenu } from "./BookMenu";
@@ -204,8 +204,7 @@ export function Shelf({
             const page = spine?.closest("[data-scroll]");
             if (!spine || !page || !card.current) return;
             const under = spine.getBoundingClientRect().bottom - (page.getBoundingClientRect().bottom - 12 - card.current.offsetHeight);
-            const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-            if (under > 0) page.scrollBy({ top: under + 12, behavior: still ? "auto" : "smooth" });
+            if (under > 0) page.scrollBy({ top: under + 12, behavior: reducedMotion() ? "auto" : "smooth" });
         }, 250);
         return () => clearTimeout(wait);
     }, [pickedId]);

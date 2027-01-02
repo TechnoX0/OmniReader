@@ -124,6 +124,12 @@ pub struct LibraryData {
     pub scanned: BTreeSet<String>,
 }
 
+impl LibraryData {
+    pub fn book_mut(&mut self, id: &str) -> Option<&mut Book> {
+        self.books.iter_mut().find(|b| b.id == id)
+    }
+}
+
 pub struct Store {
     pub dir: PathBuf,
     data: Mutex<LibraryData>,

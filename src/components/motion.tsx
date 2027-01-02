@@ -216,19 +216,20 @@ export function useCascade<T extends HTMLElement = HTMLDivElement>() {
     return ref;
 }
 
-const PHONE = "(max-width: 767px)";
-
-/** True on a phone-sized window */
-export function useNarrow(): boolean {
-    const [narrow, setNarrow] = useState(() => window.matchMedia(PHONE).matches);
+/** Whether a media query matches, kept up to date */
+export function useMedia(query: string): boolean {
+    const [matches, setMatches] = useState(() => window.matchMedia(query).matches);
     useEffect(() => {
-        const media = window.matchMedia(PHONE);
-        const update = () => setNarrow(media.matches);
+        const media = window.matchMedia(query);
+        const update = () => setMatches(media.matches);
         media.addEventListener("change", update);
         return () => media.removeEventListener("change", update);
-    }, []);
-    return narrow;
+    }, [query]);
+    return matches;
 }
+
+/** True on a phone-sized window */
+export const useNarrow = () => useMedia("(max-width: 767px)");
 
 /** Lets a sheet be pulled down to close it: spread the result on its `motion` element */
 export function useSwipeDown(onClose: () => void, active: boolean) {
@@ -248,6 +249,32 @@ export function useSwipeDown(onClose: () => void, active: boolean) {
             if (!(e.target as Element).closest("button, input, textarea, select, a, pre")) controls.start(e);
         },
     };
+}
+
+/** A drawer from the left over a dimmed page. The element around it names it as a dialog. */
+export function Drawer({ onClose, className = "", style, children }: { onClose: () => void; className?: string; style?: React.CSSProperties; children: ReactNode }) {
+    return (
+        <>
+            <motion.button
+                type="button"
+                aria-label="Close panel"
+                className="absolute inset-0 bg-black/45"
+                onClick={onClose}
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1, transition: fade.in }}
+                exit={{ opacity: 0, transition: fade.out }}
+            />
+            <motion.div
+                className={`relative flex h-full w-[min(360px,90vw)] flex-col ${className}`}
+                style={style}
+                initial={{ x: "-100%" }}
+                animate={{ x: 0, transition: springs.page }}
+                exit={{ x: "-100%", transition: { duration: 0.2, ease: easeExit } }}
+            >
+                {children}
+            </motion.div>
+        </>
+    );
 }
 
 /** The bar at the top of a sheet that says it can be pulled down */

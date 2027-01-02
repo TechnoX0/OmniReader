@@ -9,14 +9,25 @@ export const SPREAD_AT = 880;
 /** Space above and below the text, in px */
 export const PAD_Y = 20;
 
-/** The contents entry a chapter falls under */
-export function chapterLabel(info: EpubInfo, spine: number): string {
-    let found: string | null = null;
-    for (const t of info.toc) {
-        const at = info.spine.indexOf(t.href.split("#")[0]);
-        if (at >= 0 && at <= spine) found = t.label;
+/** Which chapter each contents entry points at (-1 for none), worked out once for each book */
+const tocSpines = new WeakMap<EpubInfo, number[]>();
+
+/** The contents entry a chapter falls under, or -1 */
+export function tocIndex(info: EpubInfo, spine: number): number {
+    let at = tocSpines.get(info);
+    if (!at) {
+        const order = new Map<string, number>();
+        info.spine.forEach((path, i) => order.has(path) || order.set(path, i));
+        at = info.toc.map((t) => order.get(t.href.split("#")[0]) ?? -1);
+        tocSpines.set(info, at);
     }
-    return found ?? `Section ${spine + 1}`;
+    for (let i = at.length - 1; i >= 0; i--) if (at[i] >= 0 && at[i] <= spine) return i;
+    return -1;
+}
+
+export function chapterLabel(info: EpubInfo, spine: number): string {
+    const i = tocIndex(info, spine);
+    return i >= 0 ? info.toc[i].label : `Section ${spine + 1}`;
 }
 
 /** About how many characters fit on one screen */
@@ -28,7 +39,7 @@ function charsPerScreen(w: number, h: number, r: Settings["reader"]): number {
     return Math.max(120, perLine * lines * per * 0.85);
 }
 
-export interface Estimate {
+interface Estimate {
     page: number;
     pages: number;
     /** Characters still to read in the book, and in this chapter */

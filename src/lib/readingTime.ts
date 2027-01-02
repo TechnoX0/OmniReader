@@ -1,12 +1,10 @@
 import { useEffect, useRef } from "react";
 import { api } from "./api";
+import { dayKey } from "./format";
 
 const TICK_MS = 5_000;
 const IDLE_AFTER_MS = 120_000;
 const FLUSH_EVERY = 6; // ticks, so about every 30 seconds
-
-const localDay = (d = new Date()) =>
-    `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 
 /**
  * Counts the time spent reading for the stats: only while the window is in front and there has been some
@@ -21,7 +19,7 @@ export function useReadingTime(): () => void {
 
     useEffect(() => {
         let pending = 0;
-        let day = localDay();
+        let day = dayKey();
         let ticks = 0;
 
         const flush = () => {
@@ -30,7 +28,7 @@ export function useReadingTime(): () => void {
                 pending = 0;
                 api.addReadingTime(day, seconds).catch(() => {});
             }
-            day = localDay();
+            day = dayKey();
         };
 
         const timer = setInterval(() => {
@@ -38,7 +36,7 @@ export function useReadingTime(): () => void {
                 document.visibilityState === "visible" && document.hasFocus() && Date.now() - last.current < IDLE_AFTER_MS;
             if (active) {
                 // A day boundary passed while reading: bank the old day first
-                if (localDay() !== day) flush();
+                if (dayKey() !== day) flush();
                 pending += TICK_MS / 1000;
             }
             if (++ticks % FLUSH_EVERY === 0) flush();

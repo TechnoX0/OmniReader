@@ -60,7 +60,7 @@ export interface Library {
     readingDays: Record<string, number>;
 }
 
-export interface TocItem {
+interface TocItem {
     label: string;
     href: string;
     level: number;
@@ -78,7 +78,7 @@ export interface ImportResult {
     error: string | null;
 }
 
-export interface RestoreSummary {
+interface RestoreSummary {
     matched: number;
     unmatched: number;
     bookmarks: number;

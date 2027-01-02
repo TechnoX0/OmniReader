@@ -1,8 +1,7 @@
-import { motion } from "motion/react";
 import { Bookmark as BookmarkIcon, X } from "lucide-react";
 import type { Bookmark, ComicPosition } from "@/lib/api";
-import { easeExit, fade, springs } from "@/lib/motion";
 import type { OutlineItem } from "@/lib/pdf";
+import { Drawer } from "./motion";
 import { GhostButton, IconButton } from "./ui";
 
 /** A PDF's contents and your bookmarks in it, in a drawer from the left */
@@ -31,21 +30,7 @@ export function PdfPanel({
 
     return (
         <div className="dark absolute inset-0 z-20 text-foreground" role="dialog" aria-label="Contents and bookmarks">
-            <motion.button
-                type="button"
-                aria-label="Close panel"
-                className="absolute inset-0 bg-black/45"
-                onClick={onClose}
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1, transition: fade.in }}
-                exit={{ opacity: 0, transition: fade.out }}
-            />
-            <motion.div
-                className="relative flex h-full w-[min(360px,90vw)] flex-col border-r border-hairline bg-card"
-                initial={{ x: "-100%" }}
-                animate={{ x: 0, transition: springs.page }}
-                exit={{ x: "-100%", transition: { duration: 0.2, ease: easeExit } }}
-            >
+            <Drawer onClose={onClose} className="border-r border-hairline bg-card">
                 <div className="flex items-center justify-between py-2.5 pl-4 pr-3">
                     <h2 className="text-lg font-bold">Contents</h2>
                     <IconButton neutral label="Close" onClick={onClose}>
@@ -93,7 +78,7 @@ export function PdfPanel({
                         </div>
                     ) : null}
                 </div>
-            </motion.div>
+            </Drawer>
         </div>
     );
 }

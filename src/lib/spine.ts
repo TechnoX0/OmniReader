@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { coverUrl, type Book } from "./api";
 
-export interface SpineColor {
+interface SpineColor {
     bg: string;
     fg: string;
 }

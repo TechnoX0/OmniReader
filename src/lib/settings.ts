@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react";
 
 export type AppTheme = "system" | "light" | "dark";
-export type ReaderTheme = "light" | "sepia" | "dark" | "black";
+type ReaderTheme = "light" | "sepia" | "dark" | "black";
 /** "auto" follows the app theme: Paper when the app is light, Dark when it is dark */
 export type ReaderThemeChoice = ReaderTheme | "auto";
 
@@ -47,7 +47,7 @@ export interface Settings {
     watchFolder: string | null;
 }
 
-export const DEFAULT_SETTINGS: Settings = {
+const DEFAULT_SETTINGS: Settings = {
     theme: "system",
     accent: "terracotta",
     seriesView: "timeline",
@@ -72,7 +72,7 @@ export interface ReaderPalette {
     faint: string;
 }
 
-export const READER_THEMES: Record<ReaderTheme, ReaderPalette> = {
+const READER_THEMES: Record<ReaderTheme, ReaderPalette> = {
     light: { label: "Paper", dark: false, bg: "#fbfbfa", panel: "#f4f4f2", card: "#ffffff", line: "#e3e2de", line2: "#cfcdc7", fg: "#1b1a18", muted: "#585650", faint: "#6b6861" },
     sepia: { label: "Sepia", dark: false, bg: "#f4ecd8", panel: "#ede3cb", card: "#f8f1e0", line: "#dccfae", line2: "#c7b791", fg: "#3b2c1c", muted: "#65533a", faint: "#776447" },
     dark: { label: "Dark", dark: true, bg: "#0d0d0d", panel: "#111111", card: "#141413", line: "#262523", line2: "#393734", fg: "#e9e7e2", muted: "#a19e96", faint: "#86837b" },

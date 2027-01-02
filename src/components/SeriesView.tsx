@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ArrowLeft, Pencil } from "lucide-react";
+import { Pencil } from "lucide-react";
 import { api, errorMessage } from "@/lib/api";
 import { isUnread, seriesKey, upNext, volumeLabel, type Series } from "@/lib/series";
 import { updateSettings, useSettings } from "@/lib/settings";
@@ -8,7 +8,7 @@ import { Cover } from "./Cover";
 import { BookCard, readCount, StatusChip } from "./LibraryItems";
 import { Dialog, Segmented } from "./motion";
 import type { Open } from "./Reading";
-import { CARD, GhostButton, PageTitle, PrimaryButton, ProgressBar } from "./ui";
+import { BackButton, CARD, GhostButton, PageTitle, PrimaryButton, ProgressBar } from "./ui";
 
 /** Renames the series for all its books at once, or takes them apart */
 function RenameForm({ series, onClose, onDone }: { series: Series; onClose: () => void; onDone: (key: string | null) => void }) {
@@ -82,12 +82,7 @@ export function SeriesView({
 
     return (
         <>
-            <div className="mb-4 flex">
-                <GhostButton onClick={onBack}>
-                    <ArrowLeft size={15} />
-                    Library
-                </GhostButton>
-            </div>
+            <BackButton to="Library" onClick={onBack} />
             <div className="mb-5 flex flex-wrap items-start justify-between gap-4">
                 <div className="min-w-0 break-words">
                     <PageTitle title={series.name} sub={`${total} volumes · ${read} read`} />

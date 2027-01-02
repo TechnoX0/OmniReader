@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { LayoutGrid, LibraryBig, List, Plus, Search } from "lucide-react";
 import { STATUS_LABEL, type Book, type Status } from "@/lib/api";
 import { useBackButton } from "@/lib/back";
+import { plural } from "@/lib/format";
 import { rowMotion } from "@/lib/motion";
 import { seriesIn, shelve } from "@/lib/series";
 import { updateSettings, useSettings } from "@/lib/settings";
@@ -168,7 +169,7 @@ export function Library({
             className="mx-auto max-w-[1180px] px-4 py-4 md:px-9 md:py-7"
         >
             <div className="mb-5 flex items-start justify-between gap-4">
-                <PageTitle title="Library" sub={books.length ? `${books.length} ${books.length === 1 ? "title" : "titles"} · ${inProgress} in progress` : null} />
+                <PageTitle title="Library" sub={books.length ? `${plural(books.length, "title")} · ${inProgress} in progress` : null} />
                 {/* Wider windows have "Add books" across the top */}
                 {narrow && books.length ? (
                     <PrimaryButton onClick={onAdd} disabled={busy}>

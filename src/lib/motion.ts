@@ -11,7 +11,6 @@ export const springs = {
     quick: { type: "spring", visualDuration: 0.28, bounce: 0.08 },
     base: { type: "spring", visualDuration: 0.45, bounce: 0.18 },
     page: { type: "spring", visualDuration: 0.55, bounce: 0.12 },
-    bouncy: { type: "spring", visualDuration: 0.7, bounce: 0.4 },
     roll: { type: "spring", visualDuration: 0.7, bounce: 0.12 },
 } as const satisfies Record<string, Transition>;
 

@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
-import { ArrowLeft } from "lucide-react";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { readTextFile, writeTextFile } from "@tauri-apps/plugin-fs";
 import { api, errorMessage } from "@/lib/api";
+import { plural } from "@/lib/format";
 import { commitRemoval } from "@/lib/undo";
 import { ACCENTS, applySettings, getSettings, updateSettings, useSettings, type Accent, type AppTheme } from "@/lib/settings";
 import {
@@ -16,9 +16,8 @@ import {
 import { pressPoint, revealTheme } from "@/lib/motion";
 import { Segmented, useCascade } from "./motion";
 import { Outline } from "./Outline";
-import { Badge, CARD, GhostButton, PageTitle, PrimaryButton, Strip } from "./ui";
+import { BackButton, Badge, CARD, GhostButton, PageTitle, PrimaryButton, Strip } from "./ui";
 
-const onPhone = onAndroid;
 
 function Section({ title, badge, children }: { title: string; badge?: string; children: React.ReactNode }) {
     return (
@@ -153,7 +152,7 @@ export function Settings({ onChanged, onBack }: { onChanged: () => void; onBack?
             if (summary.settings) applySettings(summary.settings);
             onChanged();
             setMessage(
-                `Restored progress for ${summary.matched} ${summary.matched === 1 ? "title" : "titles"}` +
+                `Restored progress for ${plural(summary.matched, "title")}` +
                     (summary.bookmarks ? `, ${summary.bookmarks} bookmarks` : "") +
                     (summary.highlights ? `, ${summary.highlights} highlights` : "") +
                     (summary.unmatched
@@ -171,20 +170,13 @@ export function Settings({ onChanged, onBack }: { onChanged: () => void; onBack?
         { id: "dark", label: "Dark" },
     ];
 
-    const parts = ["Appearance", onPhone() ? "Reading" : "Library folder", "Backup", "Updates", "About"];
+    const parts = ["Appearance", onAndroid() ? "Reading" : "Library folder", "Backup", "Updates", "About"];
 
     return (
         <div className="flex min-h-full">
             <div className="flex min-w-0 flex-1 flex-col">
                 <div className="mx-auto w-full max-w-3xl px-4 py-4 md:px-9 md:py-7">
-                    {onBack ? (
-                        <div className="mb-4 flex">
-                            <GhostButton onClick={onBack}>
-                                <ArrowLeft size={15} />
-                                More
-                            </GhostButton>
-                        </div>
-                    ) : null}
+                    {onBack ? <BackButton to="More" onClick={onBack} /> : null}
                     <PageTitle title="Settings" sub={version ? `OmniReader ${version} · works offline` : null} />
                     <div ref={cascade} className="mt-5 flex flex-col gap-3">
                         <Section title="Appearance">
@@ -207,7 +199,7 @@ export function Settings({ onChanged, onBack }: { onChanged: () => void; onBack?
                             </p>
                         </Section>
 
-                        {onPhone() ? (
+                        {onAndroid() ? (
                             <Section title="Reading">
                                 <div className="flex items-center justify-between gap-3 text-[13px]">
                                     <span>Turn pages with the volume buttons</span>

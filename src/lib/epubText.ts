@@ -7,7 +7,7 @@
 import { bookUrl } from "./api";
 
 /** The text nodes under a node, in reading order */
-export function textNodes(root: Node): Text[] {
+function textNodes(root: Node): Text[] {
     const out: Text[] = [];
     const walker = root.ownerDocument!.createTreeWalker(root, NodeFilter.SHOW_TEXT);
     for (let n = walker.nextNode(); n; n = walker.nextNode()) out.push(n as Text);
@@ -96,8 +96,4 @@ export async function chapterText(bookId: string, path: string, parse: (html: st
     const text = doc.getElementsByTagName("body")[0]?.textContent ?? "";
     cache.set(key, text);
     return text;
-}
-
-export function forgetBook(bookId: string) {
-    for (const key of cache.keys()) if (key.startsWith(`${bookId}/`)) cache.delete(key);
 }

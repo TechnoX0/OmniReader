@@ -86,9 +86,10 @@ fn fill_in_details(store: &Store) {
             let path = store.books_dir().join(file);
             let mut length = 0;
             let said = match kind {
-                Kind::Epub => open_zip(&path).and_then(|mut z| epub::parse(&mut z)).map(|p| {
-                    length = p.length;
-                    (p.series, p.series_index)
+                Kind::Epub => open_zip(&path).and_then(|mut z| {
+                    let p = epub::parse(&mut z)?;
+                    length = epub::length(&mut z, &p.spine);
+                    Ok((p.series, p.series_index))
                 }),
                 Kind::Cbz => open_zip(&path).and_then(|mut z| comic::parse(&mut z)).map(|p| (p.series, p.series_index)),
                 Kind::Pdf => Ok((None, None)),
@@ -98,7 +99,7 @@ fn fill_in_details(store: &Store) {
         .collect();
     let mut data = store.lock();
     for (id, (name, index), length) in found {
-        let Some(book) = data.books.iter_mut().find(|b| b.id == id) else { continue };
+        let Some(book) = data.book_mut(&id) else { continue };
         if book.series.is_none() {
             book.series = Some(name);
             book.series_index = index;
@@ -140,6 +141,15 @@ fn sniff(path: &Path) -> Result<Kind, String> {
         return Ok(Kind::Cbz);
     }
     Err("This archive has no book text or comic pages".into())
+}
+
+fn import_result(source: String, result: Result<(Book, bool), String>) -> ImportResult {
+    match result {
+        Ok((book, duplicate)) => {
+            ImportResult { source, status: if duplicate { "duplicate" } else { "imported" }, book: Some(book), error: None }
+        }
+        Err(error) => ImportResult { source, status: "error", book: None, error: Some(error) },
+    }
 }
 
 /// `name` is the file's own name, where the path doesn't carry it (Android content links)
@@ -188,7 +198,7 @@ fn import_one(app: &AppHandle, store: &Store, raw: &str, name: Option<&str>) -> 
             let mut zip = open_zip(&tmp)?;
             let (title, author, cover_entry, pages, rtl, said) = if kind == Kind::Epub {
                 let p = epub::parse(&mut zip)?;
-                length = Some(p.length);
+                length = Some(epub::length(&mut zip, &p.spine));
                 (p.title, p.author, p.cover, None, false, (p.series, p.series_index))
             } else {
                 let p = comic::parse(&mut zip)?;
@@ -264,14 +274,9 @@ pub fn import_books(
     paths
         .into_iter()
         .enumerate()
-        .map(|(i, source)| match import_one(&app, &store, &source, names.get(i).and_then(|n| n.as_deref())) {
-            Ok((book, duplicate)) => ImportResult {
-                source,
-                status: if duplicate { "duplicate" } else { "imported" },
-                book: Some(book),
-                error: None,
-            },
-            Err(error) => ImportResult { source, status: "error", book: None, error: Some(error) },
+        .map(|(i, source)| {
+            let result = import_one(&app, &store, &source, names.get(i).and_then(|n| n.as_deref()));
+            import_result(source, result)
         })
         .collect()
 }
@@ -288,7 +293,7 @@ pub fn finish_pdf(
     cover: Option<Vec<u8>>,
 ) -> Result<(), String> {
     let mut data = store.lock();
-    let book = data.books.iter_mut().find(|b| b.id == id).ok_or("That book isn't in your library")?;
+    let book = data.book_mut(&id).ok_or("That book isn't in your library")?;
     if book.kind != Kind::Pdf {
         return Err("That book isn't a PDF".into());
     }
@@ -344,7 +349,7 @@ pub fn update_book_info(
         return Err("The title can't be empty".into());
     }
     let mut data = store.lock();
-    let book = data.books.iter_mut().find(|b| b.id == id).ok_or("That book isn't in your library")?;
+    let book = data.book_mut(&id).ok_or("That book isn't in your library")?;
     book.title = title;
     book.author = author.trim().to_string();
     book.series = Some(series.trim().to_string());
@@ -367,7 +372,7 @@ pub fn rename_series(store: State<'_, Store>, ids: Vec<String>, name: String) ->
 #[tauri::command]
 pub fn set_status(store: State<'_, Store>, id: String, status: Status) -> Result<(), String> {
     let mut data = store.lock();
-    if let Some(book) = data.books.iter_mut().find(|b| b.id == id) {
+    if let Some(book) = data.book_mut(&id) {
         book.status = status;
     }
     store.save(&data)
@@ -376,7 +381,7 @@ pub fn set_status(store: State<'_, Store>, id: String, status: Status) -> Result
 #[tauri::command]
 pub fn set_rtl(store: State<'_, Store>, id: String, rtl: bool) -> Result<(), String> {
     let mut data = store.lock();
-    if let Some(book) = data.books.iter_mut().find(|b| b.id == id) {
+    if let Some(book) = data.book_mut(&id) {
         book.rtl = rtl;
     }
     store.save(&data)
@@ -385,7 +390,7 @@ pub fn set_rtl(store: State<'_, Store>, id: String, rtl: bool) -> Result<(), Str
 #[tauri::command]
 pub fn save_progress(store: State<'_, Store>, id: String, progress: f32, position: Value) -> Result<(), String> {
     let mut data = store.lock();
-    if let Some(book) = data.books.iter_mut().find(|b| b.id == id) {
+    if let Some(book) = data.book_mut(&id) {
         book.progress = progress.clamp(0.0, 1.0);
         book.position = Some(position);
         book.last_read = Some(now());
@@ -565,11 +570,8 @@ pub fn scan_folder(app: AppHandle, store: State<'_, Store>, path: String) -> Res
             continue;
         }
         let source = file.to_string_lossy().into_owned();
-        let result = match import_one(&app, &store, &source, None) {
-            Ok((book, true)) => ImportResult { source, status: "duplicate", book: Some(book), error: None },
-            Ok((book, false)) => ImportResult { source, status: "imported", book: Some(book), error: None },
-            Err(error) => ImportResult { source, status: "error", book: None, error: Some(error) },
-        };
+        let result = import_one(&app, &store, &source, None);
+        let result = import_result(source, result);
         {
             let mut data = store.lock();
             data.scanned.insert(key);

@@ -1,11 +1,9 @@
 import { useMemo } from "react";
-import { ArrowLeft } from "lucide-react";
 import type { Library } from "@/lib/api";
+import { dayKey, plural } from "@/lib/format";
 import { Odometer, useCascade } from "./motion";
-import { Badge, CARD, EmptyState, GhostButton, PageTitle, Strip } from "./ui";
+import { BackButton, Badge, CARD, EmptyState, GhostButton, PageTitle, Strip } from "./ui";
 
-const pad = (n: number) => String(n).padStart(2, "0");
-const dayKey = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 const addDays = (d: Date, n: number) => {
     const next = new Date(d);
     next.setDate(next.getDate() + n);
@@ -46,8 +44,6 @@ export function streaks(days: Record<string, number>, today = new Date()): { cur
     }
     return { current, longest: Math.max(longest, current) };
 }
-
-const dayCount = (n: number) => `${n} ${n === 1 ? "day" : "days"}`;
 
 function Figure({ value, label, note }: { value: string; label: string; note: string }) {
     return (
@@ -104,27 +100,20 @@ export function Stats({ data, onBack, onLibrary }: { data: Library; onBack?: () 
 
     return (
         <div ref={cascade} className="mx-auto max-w-3xl px-4 py-4 md:px-9 md:py-7">
-            {onBack ? (
-                <div className="mb-4 flex">
-                    <GhostButton onClick={onBack}>
-                        <ArrowLeft size={15} />
-                        More
-                    </GhostButton>
-                </div>
-            ) : null}
+            {onBack ? <BackButton to="More" onClick={onBack} /> : null}
             <PageTitle title="Stats" sub="Time counts while a book is open and you're reading" />
 
             <div className="mt-5 grid grid-cols-2 gap-2.5 sm:grid-cols-3">
                 <Figure value={duration(stats.today)} label="Today" note={`${duration(stats.yesterday)} yesterday`} />
                 <Figure value={duration(stats.week)} label="Last 7 days" note={`${duration(stats.week / 7)} a day`} />
-                <Figure value={duration(stats.total)} label="All time" note={stats.daysRead ? `over ${dayCount(stats.daysRead)}` : "no days yet"} />
+                <Figure value={duration(stats.total)} label="All time" note={stats.daysRead ? `over ${plural(stats.daysRead, "day")}` : "no days yet"} />
                 <Figure
-                    value={dayCount(stats.current)}
+                    value={plural(stats.current, "day")}
                     label="Current streak"
                     note={stats.current && stats.today < READ_DAY ? "read today to keep it" : "a minute a day counts"}
                 />
                 <Figure
-                    value={dayCount(stats.longest)}
+                    value={plural(stats.longest, "day")}
                     label="Longest streak"
                     note={stats.current && stats.current === stats.longest ? "still going" : "your best run"}
                 />

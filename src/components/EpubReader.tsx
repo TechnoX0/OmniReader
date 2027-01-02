@@ -24,15 +24,16 @@ import {
 } from "@/lib/epubText";
 import { useBackButton } from "@/lib/back";
 import { removeLater, useHidden } from "@/lib/undo";
-import { chapterLabel, estimate, excerptOnScreen, PAD_Y, SPREAD_AT } from "@/lib/bookMeta";
+import { chapterLabel, estimate, excerptOnScreen, PAD_Y, SPREAD_AT, tocIndex } from "@/lib/bookMeta";
 import { easeExit, fade, pressPoint, reducedMotion, revealTheme, rowMotion, springs } from "@/lib/motion";
 import { notePage, timeFor } from "@/lib/pace";
 import { useReadingTime } from "@/lib/readingTime";
+import { useSaver } from "@/lib/saver";
 import { clearSystemSelectionMenu, useOwnSelectionMenu } from "@/lib/selectionMenu";
 import { onAndroid } from "@/lib/update";
 import { useVolumeKeys } from "@/lib/volume";
 import { volumeLabel } from "@/lib/series";
-import { GrabHandle, Segmented, SwapIcon, useNarrow, useSwipeDown } from "./motion";
+import { Drawer, GrabHandle, Segmented, SwapIcon, useMedia, useNarrow, useSwipeDown } from "./motion";
 import { NextVolume } from "./NextVolume";
 import { Badge, CARD, GhostButton, IconButton, PrimaryButton, Strip } from "./ui";
 
@@ -185,7 +186,7 @@ export function EpubReader({
     const notesOpen = !narrow && (r.notes ?? false);
     /** The contents, beside the page on a wide window */
     const [contentsOpen, setContentsOpen] = useState(false);
-    const [docks, setDocks] = useState(() => window.matchMedia(DOCKS).matches);
+    const docks = useMedia(DOCKS);
     /** Turned past the end of a book that has a volume after it */
     const [ended, setEnded] = useState(false);
     const endedRef = useRef(ended);
@@ -235,8 +236,6 @@ export function EpubReader({
     themeRef.current = theme;
     const infoRef = useRef<EpubInfo | null>(null);
     infoRef.current = info;
-    const saveTimer = useRef<number | undefined>(undefined);
-    const dirty = useRef(false);
     const layoutTimer = useRef<number | undefined>(undefined);
 
     // ---- marks painted on the text ---------------------------------------------------
@@ -322,7 +321,6 @@ export function EpubReader({
         if (!p.ready) return;
         const within = settingsRef.current.mode === "paged" ? (p.page + 1) / p.pages : p.frac;
         const progress = Math.min(1, (p.spine + within) / total);
-        dirty.current = false;
         const i = infoRef.current;
         const el = frameRef.current;
         const doc = el?.contentDocument;
@@ -341,21 +339,7 @@ export function EpubReader({
             .catch(() => {});
     }, [book.id]);
 
-    const scheduleSave = useCallback(() => {
-        dirty.current = true;
-        window.clearTimeout(saveTimer.current);
-        saveTimer.current = window.setTimeout(save, 700);
-    }, [save]);
-
-    useEffect(() => {
-        const onHide = () => document.visibilityState === "hidden" && dirty.current && save();
-        document.addEventListener("visibilitychange", onHide);
-        return () => {
-            document.removeEventListener("visibilitychange", onHide);
-            window.clearTimeout(saveTimer.current);
-            if (dirty.current) save();
-        };
-    }, [save]);
+    const { schedule: scheduleSave, flush } = useSaver(save, 700);
 
     // Count every chapter in the background, for page numbers and time left
     useEffect(() => {
@@ -363,8 +347,10 @@ export function EpubReader({
         let dead = false;
         const timer = setTimeout(async () => {
             const counted: number[] = [];
-            for (const path of info.spine) {
-                counted.push(await chapterText(book.id, path, parseChapter).then((t) => t.length, () => 0));
+            // A few at a time: one by one, a long book takes many seconds
+            for (let i = 0; i < info.spine.length; i += 8) {
+                const some = info.spine.slice(i, i + 8).map((path) => chapterText(book.id, path, parseChapter).then((t) => t.length, () => 0));
+                counted.push(...(await Promise.all(some)));
                 if (dead) return;
             }
             setLengths(counted);
@@ -380,10 +366,9 @@ export function EpubReader({
     }, [lengths, scheduleSave]);
 
     const close = useCallback(async () => {
-        window.clearTimeout(saveTimer.current);
-        if (dirty.current) await save();
+        await flush();
         onClose();
-    }, [save, onClose]);
+    }, [flush, onClose]);
 
     // ---- laying the chapter out ----------------------------------------------------
     const layout = useCallback(
@@ -772,16 +757,8 @@ export function EpubReader({
         if (pos.current.ready) layout();
     }, [r.mode, r.fontFamily, r.fontSize, r.lineHeight, r.margin, themeId, settings.accent, layout]);
 
-    useEffect(() => {
-        const media = window.matchMedia(DOCKS);
-        const update = () => setDocks(media.matches);
-        media.addEventListener("change", update);
-        return () => media.removeEventListener("change", update);
-    }, []);
-
     const startNext = async () => {
-        window.clearTimeout(saveTimer.current);
-        if (dirty.current) await save();
+        await flush();
         onNext?.();
     };
 
@@ -813,18 +790,9 @@ export function EpubReader({
     useBackButton(editing !== null, () => setEditing(null));
 
     // ---- what the toolbars show ------------------------------------------------------
-    const tocSpine = useMemo(
-        () => (info ? info.toc.map((t) => info.spine.indexOf(t.href.split("#")[0])) : []),
-        [info],
-    );
-    const activeToc = useMemo(() => {
-        let found = -1;
-        tocSpine.forEach((s, i) => {
-            if (s >= 0 && s <= spine) found = i;
-        });
-        return found;
-    }, [tocSpine, spine]);
-    const chapterTitle = info && activeToc >= 0 ? info.toc[activeToc].label : `Section ${spine + 1}`;
+    const activeToc = info ? tocIndex(info, spine) : -1;
+    const labelFor = (index: number) => (info ? chapterLabel(info, index) : `Section ${index + 1}`);
+    const chapterTitle = labelFor(spine);
     const total = info?.spine.length ?? 1;
     const overall = Math.min(1, (spine + frac + (paged ? 1 / pages : 0)) / total);
     const percent = Math.round(overall * 100);
@@ -871,15 +839,6 @@ export function EpubReader({
         const p = m.position as Partial<EpubPosition>;
         setPanel(null);
         goChapter(p.spine ?? 0, { frac: p.frac ?? 0 });
-    };
-
-    /** The contents entry a chapter falls under, for naming a result */
-    const labelFor = (index: number) => {
-        let found = -1;
-        tocSpine.forEach((sp, i) => {
-            if (sp >= 0 && sp <= index) found = i;
-        });
-        return info && found >= 0 ? info.toc[found].label : `Section ${index + 1}`;
     };
 
     const runSearch = async (raw: string) => {
@@ -1404,22 +1363,7 @@ export function EpubReader({
             <AnimatePresence>
                 {panel === "toc" ? (
                     <div key="drawer" className="absolute inset-0 z-20" role="dialog" aria-label="Contents, search and saved">
-                        <motion.button
-                            type="button"
-                            aria-label="Close panel"
-                            className="absolute inset-0 bg-black/45"
-                            onClick={() => setPanel(null)}
-                            initial={{ opacity: 0 }}
-                            animate={{ opacity: 1, transition: fade.in }}
-                            exit={{ opacity: 0, transition: fade.out }}
-                        />
-                        <motion.div
-                            className="relative flex h-full w-[min(360px,90vw)] flex-col"
-                            style={{ background: theme.bg, borderRight: `1px solid ${theme.muted}44` }}
-                            initial={{ x: "-100%" }}
-                            animate={{ x: 0, transition: springs.page }}
-                            exit={{ x: "-100%", transition: { duration: 0.2, ease: easeExit } }}
-                        >
+                        <Drawer onClose={() => setPanel(null)} style={{ background: theme.bg, borderRight: `1px solid ${theme.muted}44` }}>
                             <div className="flex items-center gap-2 px-3 py-2.5" style={{ borderBottom: line }}>
                                 <Segmented
                                     className="flex-1"
@@ -1490,7 +1434,7 @@ export function EpubReader({
                                     <div className="px-3 py-2">{saved}</div>
                                 )}
                             </div>
-                        </motion.div>
+                        </Drawer>
                     </div>
                 ) : null}
             </AnimatePresence>

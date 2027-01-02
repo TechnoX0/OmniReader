@@ -21,6 +21,7 @@ import { openPdf, pdfError, preparePdf, readOutline, type OutlineItem } from "@/
 import { updateSettings, useSettings, type Settings } from "@/lib/settings";
 import { useBackButton } from "@/lib/back";
 import { useReadingTime } from "@/lib/readingTime";
+import { useSaver } from "@/lib/saver";
 import { useVolumeKeys } from "@/lib/volume";
 import { removeLater, useHidden } from "@/lib/undo";
 import { SwapIcon, useNarrow } from "./motion";
@@ -84,8 +85,6 @@ export function ComicReader({
     nextRef.current = next;
 
     const scroller = useRef<HTMLDivElement>(null);
-    const saveTimer = useRef<number | undefined>(undefined);
-    const dirty = useRef(false);
     const latest = useRef({ page, total: 0 });
     latest.current = { page, total: pages?.length ?? 0 };
     const drag = useRef<{ x: number; y: number; left: number; top: number; moved: boolean } | null>(null);
@@ -136,34 +135,21 @@ export function ComicReader({
     const save = useCallback(async () => {
         const { page: p, total } = latest.current;
         if (!total) return;
-        dirty.current = false;
         await api
             .saveProgress(book.id, (p + 1) / total, { page: p } satisfies ComicPosition)
             .catch(() => {});
     }, [book.id]);
 
-    useEffect(() => {
-        if (!pages) return;
-        dirty.current = true;
-        window.clearTimeout(saveTimer.current);
-        saveTimer.current = window.setTimeout(save, 600);
-    }, [page, pages, save]);
+    const { schedule, flush } = useSaver(save, 600);
 
     useEffect(() => {
-        const onHide = () => document.visibilityState === "hidden" && dirty.current && save();
-        document.addEventListener("visibilitychange", onHide);
-        return () => {
-            document.removeEventListener("visibilitychange", onHide);
-            window.clearTimeout(saveTimer.current);
-            if (dirty.current) save();
-        };
-    }, [save]);
+        if (pages) schedule();
+    }, [page, pages, schedule]);
 
     const close = useCallback(async () => {
-        window.clearTimeout(saveTimer.current);
-        if (dirty.current) await save();
+        await flush();
         onClose();
-    }, [save, onClose]);
+    }, [flush, onClose]);
 
     // In the strip, zooming keeps what is in the middle of the screen where it is
     const zoomed = useRef(zoom);
@@ -355,8 +341,7 @@ export function ComicReader({
     useBackButton(ended, () => setEnded(false));
 
     const startNext = async () => {
-        window.clearTimeout(saveTimer.current);
-        if (dirty.current) await save();
+        await flush();
         onNext?.();
     };
 

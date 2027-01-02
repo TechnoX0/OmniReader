@@ -28,8 +28,6 @@ pub struct Parsed {
     pub description: Option<String>,
     /// Genres and subjects the book lists
     pub tags: Vec<String>,
-    /// Unpacked size of the chapters: how long the book is, roughly
-    pub length: u64,
     /// Path of the cover image inside the archive
     pub cover: Option<String>,
     /// Paths of the chapters, in reading order
@@ -316,6 +314,12 @@ fn parse_ncx(text: &str, ncx_path: &str) -> Result<Vec<TocItem>, String> {
     Ok(out)
 }
 
+/// Unpacked size of the chapters: how long the book is, roughly. Every chapter is looked at, so it
+/// is only asked for when the book is added.
+pub fn length(zip: &mut Zip, spine: &[String]) -> u64 {
+    spine.iter().map(|href| entry_size(zip, href)).sum()
+}
+
 pub fn parse(zip: &mut Zip) -> Result<Parsed, String> {
     let container = read_text(zip, "META-INF/container.xml")?;
     let opf_path = {
@@ -405,7 +409,6 @@ pub fn parse(zip: &mut Zip) -> Result<Parsed, String> {
         .map(|n| n.descendants().filter_map(|d| d.is_text().then(|| d.text()).flatten()).collect::<String>())
         .and_then(|raw| plain_text(&raw));
     let tags = tags_from(opf.descendants().filter(|n| is_el(n, "subject")).map(text_of));
-    let length = spine.iter().map(|href| entry_size(zip, href)).sum();
     Ok(Parsed {
         title: first_text(&opf, "title"),
         author: first_text(&opf, "creator"),
@@ -413,7 +416,6 @@ pub fn parse(zip: &mut Zip) -> Result<Parsed, String> {
         series_index,
         description,
         tags,
-        length,
         cover,
         spine,
         toc,
@@ -485,7 +487,7 @@ mod tests {
         assert_eq!(parsed.toc[2].href, "OEBPS/text/ch2.xhtml");
         assert_eq!(parsed.description.as_deref(), Some("Salt & water.\nA long wait."));
         assert_eq!(parsed.tags, vec!["Fantasy", "Sea stories"]);
-        assert_eq!(parsed.length, 20);
+        assert_eq!(length(&mut zip, &parsed.spine), 20);
     }
 
     #[test]

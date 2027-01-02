@@ -9,7 +9,7 @@ export interface Series {
     books: Book[];
 }
 
-export type ShelfEntry = { type: "book"; book: Book } | { type: "series"; series: Series };
+type ShelfEntry = { type: "book"; book: Book } | { type: "series"; series: Series };
 
 /** Capitals and punctuation don't make it a different series. A comic and a novel of one name stay apart. */
 export function seriesKey(b: Book): string | null {

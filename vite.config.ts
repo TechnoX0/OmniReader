@@ -12,7 +12,11 @@ function pdfjsAssets(): Plugin {
         name: "pdfjs-assets",
         buildStart() {
             for (const dir of ["cmaps", "standard_fonts", "wasm", "iccs"]) {
-                cpSync(path.resolve(__dirname, "node_modules/pdfjs-dist", dir), path.resolve(__dirname, "public/pdfjs", dir), { recursive: true });
+                cpSync(path.resolve(__dirname, "node_modules/pdfjs-dist", dir), path.resolve(__dirname, "public/pdfjs", dir), {
+                    recursive: true,
+                    // The engine for scripts inside PDFs, which this app never runs
+                    filter: (from) => !path.basename(from).startsWith("quickjs-eval"),
+                });
             }
         },
     };

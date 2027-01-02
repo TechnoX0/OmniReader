@@ -1,7 +1,7 @@
 import { getVersion } from "@tauri-apps/api/app";
 
 /** The update feed: a small Cloudflare Worker that reads this app's GitHub releases (cloudflare/README.md). */
-export const FEED = "https://omnireader-updates.meroypaul.workers.dev/v1/app";
+const FEED = "https://omnireader-updates.meroypaul.workers.dev/v1/app";
 
 export interface AvailableUpdate {
     version: string;
@@ -17,7 +17,7 @@ export const onAndroid = (): boolean => /android/i.test(navigator.userAgent);
 export const currentVersion = (): Promise<string> => getVersion();
 
 /** True when `a` is a newer version than `b` ("1.10.0" > "1.9.0"). */
-export function isNewer(a: string, b: string): boolean {
+function isNewer(a: string, b: string): boolean {
     const parts = (v: string) =>
         v
             .replace(/^v/i, "")
@@ -34,7 +34,7 @@ export function isNewer(a: string, b: string): boolean {
 }
 
 /** Android has not yet let the app install other apps. Its settings page is open; try again after allowing it. */
-export class NeedsInstallPermission extends Error {}
+class NeedsInstallPermission extends Error {}
 
 /** What to tell the person when installing failed. */
 export const installFailureText = (error?: unknown): string =>

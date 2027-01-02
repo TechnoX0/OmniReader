@@ -5,6 +5,7 @@ import { save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { writeTextFile } from "@tauri-apps/plugin-fs";
 import { api, errorMessage, type Book, type Bookmark, type EpubInfo, type EpubPosition, type Highlight } from "@/lib/api";
 import { chapterLabel } from "@/lib/bookMeta";
+import { plural } from "@/lib/format";
 import { rowMotion } from "@/lib/motion";
 import { notesMarkdown, type NoteGroup } from "@/lib/notesMarkdown";
 import { removeLater, useHidden } from "@/lib/undo";
@@ -15,9 +16,8 @@ import { Badge, CARD, Chips, EmptyState, GhostButton, PageTitle, PrimaryButton, 
 
 type Show = "all" | "highlights" | "noted" | "bookmarks";
 
-const count = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 const tally = (groups: NoteGroup[]) =>
-    `${count(groups.reduce((a, g) => a + g.highlights.length, 0), "highlight")} · ${count(groups.reduce((a, g) => a + g.bookmarks.length, 0), "bookmark")}`;
+    `${plural(groups.reduce((a, g) => a + g.highlights.length, 0), "highlight")} · ${plural(groups.reduce((a, g) => a + g.bookmarks.length, 0), "bookmark")}`;
 const kindName = (b: Book) => b.kind.toUpperCase();
 
 /** The text with what was searched for marked in it */
@@ -165,7 +165,7 @@ export function Bookmarks({
             <div className="flex min-w-0 flex-1 flex-col">
                 <div ref={cascade} className="mx-auto w-full max-w-3xl px-4 py-4 md:px-9 md:py-7">
                     <div className="flex flex-wrap items-start justify-between gap-3">
-                        <PageTitle title="Notes" sub={total ? `${count(highlights.length, "highlight")} · ${count(bookmarks.length, "bookmark")}` : null} />
+                        <PageTitle title="Notes" sub={total ? `${plural(highlights.length, "highlight")} · ${plural(bookmarks.length, "bookmark")}` : null} />
                         {total ? <GhostButton onClick={() => setExporting(true)} disabled={!groups.length}>Export Markdown</GhostButton> : null}
                     </div>
 

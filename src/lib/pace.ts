@@ -5,7 +5,7 @@ const KEY = "omnireader.pace.v1";
 /** About 220 words a minute */
 const DEFAULT = 20;
 
-export function getPace(): number {
+function getPace(): number {
     const saved = Number(localStorage.getItem(KEY));
     return saved >= 6 && saved <= 60 ? saved : DEFAULT;
 }

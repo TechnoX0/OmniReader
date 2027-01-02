@@ -17,14 +17,11 @@
     --color-secondary: var(--secondary);
     --color-muted-foreground: var(--muted-foreground);
     --color-faint: var(--faint);
-    --color-accent: var(--accent);
     --color-destructive: var(--destructive);
     --color-border: var(--border);
     --color-hairline: var(--hairline);
     --color-tint: var(--tint);
     --color-edge: var(--edge);
-    --color-dot: var(--dot);
-    --color-warn: var(--warn);
 }
 
 /* The family look (docs/app-style-guide.md), in the "Archive" mix: warm paper, sharp corners, hairlines
@@ -44,19 +41,16 @@
     --card: #ffffff;
     --popover: #ffffff;
     --secondary: #f0efec;
-    --accent: #ebeae6;
     --hairline: #e3e2de;
     --border: #cfcdc7;
     --foreground: #1b1a18;
     --muted-foreground: #585650;
     --faint: #6b6861;
-    --dot: #d9d7d1;
     --plank: #b99d7c;
     --brand: var(--accent-ink);
     --primary: var(--accent-fill);
     --primary-foreground: #19150a;
     --destructive: #c01c1c;
-    --warn: #855d00;
     --ok: #1f6b45;
     --info: #2c5c99;
     --lav: #5c46a0;
@@ -69,19 +63,16 @@
     --card: #141413;
     --popover: #1a1a19;
     --secondary: #1a1a19;
-    --accent: #222221;
     --hairline: #262523;
     --border: #393734;
     --foreground: #e9e7e2;
     --muted-foreground: #a19e96;
     --faint: #86837b;
-    --dot: #2a2927;
     --plank: #3a2c20;
     --brand: var(--accent-fill);
     --primary: var(--accent-fill);
     --primary-foreground: #19150a;
     --destructive: #f87171;
-    --warn: #f5c451;
     --ok: #74c69d;
     --info: #8cb4e8;
     --lav: #b9a4e8;
@@ -184,21 +175,12 @@ body {
    things that only move do both. The springs are damped springs sampled into linear(). */
 @theme {
     --ease-out-soft: cubic-bezier(0.22, 1, 0.36, 1);
-    --ease-exit: cubic-bezier(0.4, 0, 1, 1);
-    --ease-move: cubic-bezier(0.65, 0, 0.35, 1);
     --ease-spring: linear(0, 0.013, 0.048, 0.098, 0.161, 0.23, 0.304, 0.38, 0.454, 0.527, 0.595, 0.659, 0.718, 0.771, 0.818, 0.86, 0.896, 0.927, 0.954, 0.975, 0.993, 1.007, 1.018, 1.026, 1.032, 1.036, 1.038, 1.038, 1.038, 1.037, 1.035, 1.032, 1.03, 1.027, 1.024, 1.021, 1.018, 1.016, 1.013, 1.011, 1.009, 1.007, 1.005, 1.004, 1);
     --spring-dur: 491ms;
     --ease-bounce: linear(0, 0.038, 0.137, 0.278, 0.441, 0.61, 0.771, 0.914, 1.032, 1.123, 1.186, 1.222, 1.234, 1.226, 1.204, 1.171, 1.134, 1.094, 1.056, 1.022, 0.994, 0.973, 0.957, 0.949, 0.945, 0.947, 0.952, 0.959, 0.968, 0.977, 0.986, 0.994, 1.001, 1.006, 1.01, 1.012, 1.013, 1.012, 1.011, 1.01, 1.008, 1.005, 1.003, 1.001, 1);
     --bounce-dur: 1051ms;
-    --animate-pop: pop 220ms var(--ease-out-soft) both;
     --animate-swap: swap 200ms var(--ease-out-soft) both;
 
-    @keyframes pop {
-        from {
-            opacity: 0;
-            transform: scale(0.85);
-        }
-    }
     @keyframes swap {
         from {
             opacity: 0;

@@ -2,16 +2,17 @@
 
 use std::cmp::Ordering;
 use std::fs::File;
-use std::io::Read;
+use std::io::{BufReader, Read};
 use std::path::Path;
 
 use zip::ZipArchive;
 
-pub type Zip = ZipArchive<File>;
+pub type Zip = ZipArchive<BufReader<File>>;
 
 pub fn open_zip(path: &Path) -> Result<Zip, String> {
     let file = File::open(path).map_err(|e| format!("Couldn't open the file: {e}"))?;
-    ZipArchive::new(file).map_err(|e| format!("This file isn't a valid archive: {e}"))
+    // Listing an archive takes many small reads, so they are buffered: a long book has thousands of files
+    ZipArchive::new(BufReader::new(file)).map_err(|e| format!("This file isn't a valid archive: {e}"))
 }
 
 /// Finds an entry by name. Falls back to a case-insensitive match, because

@@ -2,6 +2,7 @@ import { useMemo } from "react";
 import { motion } from "motion/react";
 import { FileUp, Plus, Search } from "lucide-react";
 import type { Book, ComicPosition, EpubPosition } from "@/lib/api";
+import { plural } from "@/lib/format";
 import { rowMotion } from "@/lib/motion";
 import { timeFor } from "@/lib/pace";
 import { isUnread, seriesIn, seriesKey, upNext, volumeLabel } from "@/lib/series";
@@ -44,11 +45,7 @@ function ShelfItem({ book, index, onOpen }: { book: Book; index: number; onOpen:
                 className="block w-full text-left"
             >
                 <Cover book={book} />
-                {started ? (
-                    <>
-                        <ProgressBar value={book.progress} className="mt-2 h-[3px]" />
-                    </>
-                ) : null}
+                {started ? <ProgressBar value={book.progress} className="mt-2 h-[3px]" /> : null}
                 <span className="mt-2 line-clamp-2 text-[13px] font-semibold leading-snug">{book.title}</span>
                 {started ? (
                     <span className="block truncate font-mono text-xs text-faint">
@@ -64,7 +61,7 @@ function ShelfItem({ book, index, onOpen }: { book: Book; index: number; onOpen:
 
 const SHELF = "grid grid-cols-3 gap-x-3.5 gap-y-5 md:grid-cols-[repeat(auto-fill,minmax(118px,1fr))] md:gap-5";
 
-function Shelf({ title, note, books, onOpen }: { title: string; note?: React.ReactNode; books: Book[]; onOpen: Open }) {
+function BookRow({ title, note, books, onOpen }: { title: string; note?: React.ReactNode; books: Book[]; onOpen: Open }) {
     if (books.length === 0) return null;
     return (
         <section>
@@ -196,7 +193,7 @@ export function Reading({
     const shelf = [...also, ...next];
 
     const open = (current ? 1 : 0) + also.length;
-    const sub = !loaded || books.length === 0 ? null : `${open} ${open === 1 ? "book" : "books"} open`;
+    const sub = !loaded || books.length === 0 ? null : `${plural(open, "book")} open`;
 
     return (
         <div ref={cascade} className="mx-auto max-w-[1180px] px-4 py-4 md:px-9 md:py-7">
@@ -249,11 +246,11 @@ export function Reading({
                         </div>
                     )}
                     {narrow ? (
-                        <Shelf title="On the shelf" note={seeAll} books={shelf.slice(0, 12)} onOpen={onOpen} />
+                        <BookRow title="On the shelf" note={seeAll} books={shelf.slice(0, 12)} onOpen={onOpen} />
                     ) : (
                         <>
-                            <Shelf title="Also reading" books={also} onOpen={onOpen} />
-                            <Shelf title="Up next" books={next.slice(0, 14)} onOpen={onOpen} />
+                            <BookRow title="Also reading" books={also} onOpen={onOpen} />
+                            <BookRow title="Up next" books={next.slice(0, 14)} onOpen={onOpen} />
                         </>
                     )}
                 </>

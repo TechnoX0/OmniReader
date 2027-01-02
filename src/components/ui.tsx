@@ -1,23 +1,5 @@
-import { type ReactNode, type RefObject, useEffect } from "react";
-
-/** Calls `onClose` when the pointer goes down outside `ref`, or Escape is pressed */
-export function useDismiss(ref: RefObject<HTMLElement | null>, onClose: () => void, active = true) {
-    useEffect(() => {
-        if (!active) return;
-        const down = (e: PointerEvent) => {
-            if (ref.current && !ref.current.contains(e.target as Node)) onClose();
-        };
-        const key = (e: KeyboardEvent) => {
-            if (e.key === "Escape") onClose();
-        };
-        document.addEventListener("pointerdown", down);
-        document.addEventListener("keydown", key);
-        return () => {
-            document.removeEventListener("pointerdown", down);
-            document.removeEventListener("keydown", key);
-        };
-    }, [ref, onClose, active]);
-}
+import type { ReactNode } from "react";
+import { ArrowLeft } from "lucide-react";
 
 export function IconButton({
     label,
@@ -106,6 +88,18 @@ export function GhostButton({
         >
             {children}
         </button>
+    );
+}
+
+/** Back up a level, at the top of a page */
+export function BackButton({ to, onClick }: { to: string; onClick: () => void }) {
+    return (
+        <div className="mb-4 flex">
+            <GhostButton onClick={onClick}>
+                <ArrowLeft size={15} />
+                {to}
+            </GhostButton>
+        </div>
     );
 }
 
