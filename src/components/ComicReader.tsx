@@ -477,7 +477,7 @@ export function ComicReader({
                     <p className="text-xl font-bold">This {isPdf ? "PDF" : "comic"} couldn't be opened</p>
                     <p className="max-w-sm text-[13px] text-white/60">{error}</p>
                     <button type="button" onClick={close} className="min-h-(--h-control) rounded-(--r-control) border border-white/30 px-4 text-[13px]">
-                        Back to library
+                        Back to the shelf
                     </button>
                 </div>
             ) : (
@@ -571,7 +571,7 @@ export function ComicReader({
                     </div>
 
                     <div className={`${barClass} top-0 h-12 ${chrome ? "" : "-translate-y-full"}`} style={{ top: "env(safe-area-inset-top)" }}>
-                        <IconButton neutral label="Back to library" onClick={close}>
+                        <IconButton neutral label="Back to the shelf" onClick={close}>
                             <ArrowLeft size={18} />
                         </IconButton>
                         <div className="min-w-0 flex-1 truncate px-2 text-center text-[13px] text-white/80">{book.title}</div>

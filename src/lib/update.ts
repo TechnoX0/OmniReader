@@ -14,6 +14,9 @@ export interface AvailableUpdate {
 
 export const onAndroid = (): boolean => /android/i.test(navigator.userAgent);
 
+/** The comic files this device can open: CBR can't be unpacked on a phone yet */
+export const comicFormats = (): string => (onAndroid() ? "CBZ" : "CBZ or CBR");
+
 export const currentVersion = (): Promise<string> => getVersion();
 
 /** True when `a` is a newer version than `b` ("1.10.0" > "1.9.0"). */

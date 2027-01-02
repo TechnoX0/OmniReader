@@ -1,7 +1,7 @@
 import { animate } from "motion";
 import { reducedMotion } from "./motion";
 
-const COLOURS = ["#f5a524", "#a3d9a5", "#2f7de1", "#7c5cf0", "#d6407f"];
+const COLOURS = ["var(--accent-fill)", "#a3d9a5", "#2f7de1", "#7c5cf0", "#d6407f"];
 
 /** A short burst of confetti from a point ("that one is finished"). The pieces remove themselves. */
 export function burst(at: { x: number; y: number }, { count = 18, spread = 160 } = {}): void {

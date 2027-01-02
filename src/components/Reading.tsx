@@ -9,7 +9,7 @@ import { isUnread, seriesIn, seriesKey, upNext, volumeLabel } from "@/lib/series
 import { Cover } from "./Cover";
 import { Odometer, useCascade, useNarrow } from "./motion";
 import { Badge, CARD, GhostButton, IconButton, PageTitle, PrimaryButton, ProgressBar, SectionHeader, Strip } from "./ui";
-import { onAndroid } from "@/lib/update";
+import { comicFormats, onAndroid } from "@/lib/update";
 
 export type Open = (book: Book, start?: unknown, from?: Element | null) => void;
 
@@ -217,7 +217,7 @@ export function Reading({
                     <FileUp size={28} className="mx-auto text-faint" />
                     <h2 className="mt-4 text-xl font-bold">Add your first book</h2>
                     <p className="mx-auto mt-2 max-w-sm text-[13px] leading-relaxed text-muted-foreground">
-                        Pick EPUB or PDF books and CBZ comics{onAndroid() ? "" : ", or drop them onto this window"}. They're copied into the
+                        Pick EPUB or PDF books and {comicFormats()} comics{onAndroid() ? "" : ", or drop them onto this window"}. They're copied into the
                         app, so they keep working even if you move the originals.
                     </p>
                     <div className="mt-5 flex justify-center">

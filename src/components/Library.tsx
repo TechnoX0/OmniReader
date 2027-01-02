@@ -7,6 +7,7 @@ import { plural } from "@/lib/format";
 import { rowMotion } from "@/lib/motion";
 import { seriesIn, shelve } from "@/lib/series";
 import { updateSettings, useSettings } from "@/lib/settings";
+import { comicFormats } from "@/lib/update";
 import { STATUSES } from "./BookMenu";
 import { BookCard, BookRow, SeriesCard, SeriesRow } from "./LibraryItems";
 import { useCascade, useNarrow } from "./motion";
@@ -244,7 +245,7 @@ export function Library({
                             </PrimaryButton>
                         }
                     >
-                        Add EPUB or PDF books and CBZ or CBR comics to start your library.
+                        Add EPUB or PDF books and {comicFormats()} comics to start your library.
                     </EmptyState>
                 )}
                 {view === "grid" ? (

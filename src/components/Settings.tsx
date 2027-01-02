@@ -10,6 +10,7 @@ import {
     checkForUpdate,
     currentVersion,
     installFailureText,
+    comicFormats,
     onAndroid,
     type AvailableUpdate,
 } from "@/lib/update";
@@ -296,7 +297,7 @@ export function Settings({ onChanged, onBack }: { onChanged: () => void; onBack?
 
                         <Section title="About">
                             <p className="text-[13px] text-muted-foreground">
-                                OmniReader {version} · reads EPUB and PDF books and CBZ or CBR comics, offline.
+                                OmniReader {version} · reads EPUB and PDF books and {comicFormats()} comics, offline.
                             </p>
                         </Section>
                     </div>
